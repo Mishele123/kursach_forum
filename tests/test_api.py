@@ -970,3 +970,42 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone((await self.client.get(
             f"/posts/{post['id']}/comments")).json()['items'][0]['author']['avatar_url'])
         self.assertEqual((await self.client.delete('/users/me/avatar')).status_code, 204)
+
+    async def test_update_own_bike(self):
+        from io import BytesIO
+        from PIL import Image
+        valid = {'brand': 'Trek', 'model': 'Marlin', 'year': 2024}
+        self.assertEqual((await self.client.put('/users/me/bikes/1', json=valid)).status_code, 401)
+        owner = await self.account()
+        user = (await self.client.get('/users/me')).json()
+        bike = (await self.client.post('/users/me/bikes', json=valid)).json()
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'olive').save(image, 'PNG')
+        uploaded = await self.client.put(f"/users/me/bikes/{bike['id']}/photo",
+                                         files={'file': ('bike.png', image.getvalue(), 'image/png')})
+        photo_url = uploaded.json()['photo_url']
+        updated = await self.client.put(f"/users/me/bikes/{bike['id']}", json={
+            'brand': '  Giant  ', 'model': ' Escape 2 ', 'year': 2025})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        body = updated.json()
+        self.assertEqual({k: body[k] for k in ('id', 'brand', 'model', 'year', 'photo_url')},
+                         {'id': bike['id'], 'brand': 'Giant', 'model': 'Escape 2', 'year': 2025,
+                          'photo_url': photo_url})
+        self.assertEqual((await self.client.get('/users/me/bikes')).json(), [body])
+        self.assertEqual((await self.client.get(f"/users/{user['id']}")).json()['bikes'], [body])
+        self.assertEqual((await self.client.get(photo_url)).status_code, 200)
+        for payload in [{'brand': '  ', 'model': 'Escape', 'year': 2024},
+                        {'brand': 'Giant', 'model': 'x' * 101, 'year': 2024},
+                        {'brand': 'Giant', 'model': 'Escape', 'year': 2199},
+                        {'brand': 'Giant', 'model': 'Escape', 'year': 2024, 'owner_id': 1},
+                        {'brand': 'Giant', 'model': 'Escape'}]:
+            self.assertEqual((await self.client.put(
+                f"/users/me/bikes/{bike['id']}", json=payload)).status_code, 422)
+        await self.account()
+        self.assertEqual((await self.client.put(f"/users/me/bikes/{bike['id']}", json=valid)).status_code, 403)
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        self.assertEqual((await self.client.get('/users/me/bikes')).json()[0]['brand'], 'Giant')
+        for path, status in [('/users/me/bikes/2147483647', 404),
+                             ('/users/me/bikes/0', 422), ('/users/me/bikes/abc', 422)]:
+            response = await self.client.put(path, json=valid)
+            self.assertEqual(response.status_code, status, response.text)

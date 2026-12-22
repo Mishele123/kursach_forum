@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { errorMessage, postsApi } from '../../services/api';
+import { errorMessage, mediaUrl, postsApi } from '../../services/api';
 import type { Post, PostCategory, PostPlace } from '../../types';
 import { CATEGORY_LABELS, POST_CATEGORIES } from '../../utils/constants';
 import ContentActions from '../common/ContentActions';
+import PhotoPicker from '../common/PhotoPicker';
 import { PostLocationField } from './PostLocation';
 
 type Action = 'edit' | 'delete';
+const MAX_POST_PHOTOS = 10;
 
 export interface PostMutationProps {
   onUpdate: (post: Post) => void;
@@ -39,10 +41,14 @@ function PostActionDialog({ action, post, isOwner, onUpdate, onDelete, onClose }
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef(false);
+  const savedPost = useRef<Post | null>(null);
   const heading = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [place, setPlace] = useState<PostPlace | null>();
+  const [files, setFiles] = useState<File[]>([]);
+  const [photos, setPhotos] = useState(post.photos ?? []);
+  const photoUrls = photos.length ? photos.map(photo => photo.url) : post.photo_url ? [post.photo_url] : [];
   const editing = action === 'edit';
 
   useEffect(() => {
@@ -71,23 +77,34 @@ function PostActionDialog({ action, post, isOwner, onUpdate, onDelete, onClose }
     setError('');
     try {
       if (editing) {
-        const updated = await postsApi.updatePost(post.id, data);
+        if (files.length) {
+          const updated = await postsApi.addPhotos(post.id, files);
+          savedPost.current = updated;
+          setPhotos(updated.photos);
+          setFiles([]);
+        }
+        if (data.title !== post.title || data.text !== post.text || data.category !== post.category || place !== undefined) {
+          savedPost.current = await postsApi.updatePost(post.id, data);
+        }
         dialog.current?.close();
-        onUpdate(updated);
       } else {
         await (isOwner ? postsApi.deletePost(post.id) : postsApi.moderatePost(post.id));
         dialog.current?.close();
         onDelete(post.id);
       }
     } catch (err) {
-      setError(errorMessage(err));
+      const message = errorMessage(err);
+      setError(savedPost.current ? `Фотографии уже добавлены. ${message}` : message);
     } finally {
       pending.current = false;
       setBusy(false);
     }
   }
 
-  return <dialog ref={dialog} className="post-action-dialog" aria-labelledby={heading} onClose={onClose}
+  return <dialog ref={dialog} className="post-action-dialog" aria-labelledby={heading} onClose={() => {
+    onClose();
+    if (savedPost.current) onUpdate(savedPost.current);
+  }}
     onCancel={event => { if (pending.current) event.preventDefault(); }}>
     <h3 id={heading}>{editing ? 'Редактировать публикацию' : 'Удалить публикацию?'}</h3>
     <button type="button" className="post-dialog-close" aria-label="Закрыть" disabled={busy}
@@ -100,6 +117,11 @@ function PostActionDialog({ action, post, isOwner, onUpdate, onDelete, onClose }
         </select></label>
         <label>Текст публикации<textarea name="text" defaultValue={post.text} required maxLength={10000} rows={5} /></label>
         <PostLocationField place={place === undefined ? post.place : place} onChange={setPlace} />
+        <PhotoPicker files={files} onChange={setFiles} disabled={busy} maximum={MAX_POST_PHOTOS - photoUrls.length} append>
+          {photoUrls.map((url, index) => <figure key={url}>
+            <img src={mediaUrl(url)} alt={`Фото публикации ${index + 1}`} />
+          </figure>)}
+        </PhotoPicker>
       </fieldset> : <p>Публикация «{post.title}» и её комментарии будут удалены.</p>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="post-dialog-actions">

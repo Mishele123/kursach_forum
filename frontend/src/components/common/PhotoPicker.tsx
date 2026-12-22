@@ -1,17 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 interface PhotoPickerProps {
   files: File[];
   onChange: (files: File[]) => void;
   disabled?: boolean;
   maximum?: number;
+  append?: boolean;
+  children?: ReactNode;
 }
 
-export default function PhotoPicker({ files, onChange, disabled, maximum = 10 }: PhotoPickerProps) {
+export default function PhotoPicker({ files, onChange, disabled, maximum = 10, append = false, children }: PhotoPickerProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [urls, setUrls] = useState<string[]>([]);
+  const remaining = maximum - (append ? files.length : 0);
+  const addDisabled = disabled || remaining <= 0;
 
   useEffect(() => {
     const next = files.map(file => URL.createObjectURL(file));
@@ -22,19 +27,20 @@ export default function PhotoPicker({ files, onChange, disabled, maximum = 10 }:
   return <div className="upload-area">
     <label className="photo-picker-label" htmlFor={id}>Фотографии</label>
     <input ref={input} id={id} className="photo-picker-input" type="file" hidden
-      accept="image/jpeg,image/png" multiple={maximum > 1} disabled={disabled}
+      accept="image/jpeg,image/png" multiple={remaining > 1} disabled={addDisabled}
       aria-describedby={`${id}-hint`} aria-invalid={!!error}
       onChange={event => {
-        const next = Array.from(event.target.files || []);
-        const message = next.length > maximum ? `Не более ${maximum} фото`
-          : next.some(file => file.size > 5 * 1024 * 1024 || !['image/jpeg', 'image/png'].includes(file.type))
+        const selected = Array.from(event.target.files || []);
+        event.target.value = '';
+        if (append && !selected.length) return;
+        const message = selected.length > remaining ? `Не более ${remaining} фото`
+          : selected.some(file => file.size > 5 * 1024 * 1024 || !['image/jpeg', 'image/png'].includes(file.type))
             ? 'Выберите JPEG или PNG до 5 МБ каждый' : '';
         setError(message);
-        if (!message) onChange(next);
-        event.target.value = '';
+        if (!message) onChange(append ? [...files, ...selected] : selected);
       }} />
     <div className="photo-picker-controls">
-      <button className="photo-picker-button" type="button" disabled={disabled}
+      <button className="photo-picker-button" type="button" disabled={addDisabled}
         aria-controls={id} aria-describedby={`${id}-hint ${id}-files`}
         onClick={() => input.current?.click()}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -46,16 +52,25 @@ export default function PhotoPicker({ files, onChange, disabled, maximum = 10 }:
         <span>Добавить фото</span>
       </button>
       <span id={`${id}-files`} className="photo-picker-filenames" role="status" aria-live="polite" aria-atomic="true">
-        {files.length ? files.map(file => file.name).join(', ') : 'Файл не выбран'}
+        {files.length ? files.map(file => file.name).join(', ') : append ? '' : 'Файл не выбран'}
       </span>
     </div>
-    <p id={`${id}-hint`}>JPEG, PNG · до 5 МБ и 20 мегапикселей каждый</p>
+    <p id={`${id}-hint`}>
+      {append && (remaining > 0 ? `Можно добавить ещё ${remaining} фото. ` : 'Лимит фотографий достигнут. ')}
+      JPEG, PNG · до 5 МБ и 20 мегапикселей каждый
+    </p>
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="photo-previews">{urls.map((url, index) => <figure key={url}>
-      <img src={url} alt={`Выбранное фото ${index + 1}`} />
-      <button type="button" disabled={disabled} onClick={() => onChange(files.filter((_, i) => i !== index))}>
-        Убрать фото {index + 1}
-      </button>
-    </figure>)}</div>
+    <div className="photo-previews">
+      {children}
+      {urls.map((url, index) => <figure key={url}>
+        <img src={url} alt={`Выбранное фото ${index + 1}`} />
+        <button type="button" disabled={disabled} onClick={() => {
+          setError('');
+          onChange(files.filter((_, i) => i !== index));
+        }}>
+          Убрать фото {index + 1}
+        </button>
+      </figure>)}
+    </div>
   </div>;
 }

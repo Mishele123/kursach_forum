@@ -1,5 +1,6 @@
-"""Наполняет базу демонстрационными данными и генерирует фотографии для них.
+"""Наполняет базу демонстрационными данными и генерирует аватары и фото велосипедов.
 
+Фотографии постов лежат в seed_media/posts (Wikimedia Commons, см. seed_media/CREDITS.md).
 Запуск: python seed.py [--force]
 Пароль всех демо-пользователей: TestPassword123
 """
@@ -8,6 +9,7 @@ import asyncio
 import hashlib
 import os
 import random
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,6 +30,7 @@ from config import Config
 from shared import new_session_maker
 
 PASSWORD = "TestPassword123"
+SEED_MEDIA = Path(__file__).resolve().parent / "seed_media"
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", str(Path(__file__).resolve().parent.parent / "uploads")))
 RNG = random.Random(42)
 
@@ -50,86 +53,87 @@ USERS = [
      "Организатор клуба и администратор форума. Пишите идеи по развитию!", UserRole.ADMIN),
 ]
 
-# title, text, category, place (lat, lon, name) | None, number of photos
+# title, text, category, place (lat, lon, name) | None, photo files from seed_media/posts
 POSTS = [
     ("Рассветная петля вокруг озера",
      "Стартовали в 5:30, пока туман ещё лежал на воде. Круг получился 42 км: сначала ровный асфальт, "
      "потом грунтовка вдоль камышей и небольшой подъём к смотровой площадке. На спусках скользко от росы, "
      "зато виды на рассвете стоят любой ранней побудки.",
-     "route", (53.1959, 50.1002, "Самарская Лука"), 2),
+     "route", (53.1959, 50.1002, "Самарская Лука"), ["01_lake_pier.jpg", "01_lake_sunset.jpg"]),
     ("Тихий привод: чистим и смазываем цепь",
      "После дождливых выходных цепь начала скрипеть. Снял её, промыл в уайт-спирите, просушил и смазал "
      "каждое звено по капле, вытер лишнее. Привод стал практически бесшумным, переключения — чёткими.",
-     "maintenance", None, 1),
+     "maintenance", None, ["02_chain.jpg"]),
     ("Переход на бескамерку: первые впечатления",
      "Поставил покрышки 2.35 и герметик, отказался от камер. Монтаж занял больше времени, чем ожидал, "
      "зато давление теперь можно держать ниже: на корнях и мелких камнях велосипед идёт заметно мягче "
      "и увереннее. За неделю проколов не было.",
-     "upgrade", None, 2),
+     "upgrade", None, ["03_tires_new.jpg", "03_tire_tread.jpg"]),
     ("Bunny hop: разбор ошибок",
      "Долго не получалось оторвать заднее колесо. Помогло упражнение: сначала учимся поднимать переднее "
      "колесо, затем резко переносим вес вперёд и подтягиваем ноги. Записал тренировку на видео — "
      "со стороны сразу видно, что не хватало не силы, а тайминга.",
-     "tricks", (55.7961, 49.1064, "Казанский велопарк"), 1),
+     "tricks", (55.7961, 49.1064, "Казанский велопарк"), ["04_bunny_hop.jpg"]),
     ("Гравийный бревет 120 км",
      "Проехали 120 км по смешанному покрытию: асфальт, гравий, пара бродов и грунтовые подъёмы. "
      "Средняя скорость вышла невысокой, но удовольствия — море. Обязательно берите с собой запас еды "
      "и проверяйте герметичность сумок перед стартом.",
-     "route", (55.0084, 82.9357, "Новосибирское водохранилище"), 3),
+     "route", (55.0084, 82.9357, "Новосибирское водохранилище"),
+     ["05_bikepacking_packed.jpg", "05_bikepacking_bike.jpg", "05_gravel_road.jpg"]),
     ("Переборка каретки своими руками",
      "Хруст при педалировании оказался старым подшипником. Выпрессовал чашки, промыл, заменил подшипники "
      "и собрал с правильной смазкой. Из инструментов понадобились съёмник каретки и динамометрический ключ. "
      "Всё заняло около часа.",
-     "maintenance", None, 1),
+     "maintenance", None, ["06_bottom_bracket.jpg"]),
     ("Установка гидравлических тормозов",
      "Заменил механические дисковые тормоза на гидравлику. Пришлось укоротить гидролинии и прокачать "
      "систему. Разница чувствуется сразу: модуляция лучше, усилие на ручке меньше, руки меньше устают "
      "на длинных спусках.",
-     "upgrade", None, 2),
+     "upgrade", None, ["07_disc_brake.jpg", "07_disc_brake_caliper.jpg"]),
     ("Manual на 20 метров: план тренировок",
      "Разбил обучение на три недели: первая — баланс на заднем колесе, вторая — стабильные 5–7 метров, "
      "третья — работа над скоростью. Главное — тренироваться на ровной площадке и всегда держать "
      "палец на заднем тормозе. Прогресс есть!",
-     "tricks", None, 0),
+     "tricks", None, ["08_manual_street.jpg", "08_manual_mountains.jpg"]),
     ("Ночная покатушка по набережной",
      "Проехали 30 км вдоль воды с фонарями и светоотражателями. Город ночью выглядит совсем иначе, "
      "а прохладный воздух бодрит лучше кофе. Не забывайте про задний красный маячок и запас батареек.",
-     "route", (59.9343, 30.3351, "Набережная Фонтанки"), 2),
+     "route", (59.9343, 30.3351, "Набережная Фонтанки"), ["09_night_ride.jpg", "09_night_city.jpg"]),
     ("Зимняя консервация велосипеда",
      "После сезона тщательно вымыл раму, просушил и обработал болты и подседельный штырь. Снял цепь, "
      "убрал её в масло, колёса повесил разгруженными. Весной велосипед будет готов к первому выезду "
      "без лишних сюрпризов.",
-     "maintenance", None, 1),
+     "maintenance", None, ["10_bike_maintenance.jpg"]),
     ("Новые колёса: соберём или купим?",
      "Сравнил стоимость сборки на втулках и ободах с готовым вилсетом. Для города выбрал прочные "
      "двойные обода и втулки на промышленных подшипниках. Сборка заняла вечер, зато спицы и натяжение "
      "теперь точно под мои задачи.",
-     "upgrade", None, 1),
+     "upgrade", None, ["11_wheel_hub.jpg", "11_wheel_bike.jpg"]),
     ("Трюки на дёрте: учимся прыгать уверенно",
      "Начал с небольших трамплинов и постепенно увеличивал скорость. Ключевое — уверенно стоять "
      "на педалях и смотреть на приземление, а не под переднее колесо. Защита шлема и наколенников "
      "обязательна, даже когда всё кажется простым.",
-     "tricks", None, 1),
+     "tricks", None, ["12_dirt_jump.jpg"]),
     ("Лесные синглтреки после дождя",
      "Лесная петля 18 км после ночного дождя: сырые корни, грязь и запах хвои. Резина с крупным "
      "протектором справилась отлично, но пару раз пришлось спешиться на мокрых мостках. Берите "
      "сменную одежду и не гоните на слепых поворотах.",
-     "route", (56.8389, 60.6057, "Каменные палатки"), 2),
+     "route", (56.8389, 60.6057, "Каменные палатки"), ["13_forest_trail.jpg", "13_muddy_trail.jpg"]),
     ("Настройка переключателей за 15 минут",
      "Если передачи стали перескакивать, не спешите менять трос. Сначала проверьте натяжение, "
      "предельные винты и ровность петуха. Небольшая подстройка натяжителя троса вернула чёткое "
      "переключение по всей кассете.",
-     "maintenance", None, 0),
+     "maintenance", None, ["14_derailleur.jpg"]),
     ("Седло и посадка: ищем комфорт на длинных дистанциях",
      "Попробовал три разных седла и наклон руля. Оказалось, что дело было не только в форме седла, "
      "но и в высоте и небольшом сдвиге назад. После подбора высоты на 200 км перестала болеть спина "
      "и онемение прошло.",
-     "upgrade", None, 1),
+     "upgrade", None, ["15_saddle.jpg"]),
     ("Комьютинг зимой: шипы против фэта",
      "Сравнил поездки на шоссейнике с шипованной резиной и на фэтбайке. Шипы выигрывают на укатанном "
      "льду, фэт — на снежной каше и рыхлом насте. Для города выбрал первый вариант: легче заносить "
      "домой и проще хранить.",
-     "route", (59.9343, 30.3351, "Петербург"), 1),
+     "route", (59.9343, 30.3351, "Петербург"), ["16_winter_commute.jpg"]),
 ]
 
 BIKES = [
@@ -173,13 +177,6 @@ AVATAR_PALETTES = [
     ("#214fb4", "#4f8df7"), ("#1d6b8a", "#43b2c9"), ("#3a3f8f", "#7c82d9"),
     ("#1f5d4f", "#4aa58d"), ("#5b3a8f", "#a078d9"), ("#8a3a5b", "#d978a1"),
     ("#1c4a7a", "#4d95d1"), ("#4a4a4a", "#8f8f8f"),
-]
-PHOTO_PALETTES = [
-    ("#7fb7e8", "#f7d9a0", "#3f7d5a", "#2f5f45", "#d8c3a5"),
-    ("#f2a65a", "#fbe3b8", "#6b4f3a", "#4a3628", "#d9c2a6"),
-    ("#8fc7d8", "#e8f1e5", "#4d7c6f", "#31574d", "#c9b79c"),
-    ("#b8d4f0", "#f3e6c8", "#5b7fa3", "#3f5d7a", "#d8d0c0"),
-    ("#f0b7c3", "#fde2d0", "#6d5b7c", "#4a3d57", "#d5c7b8"),
 ]
 
 
@@ -228,36 +225,13 @@ def make_avatar(username: str, palette_index: int) -> str:
     return f"/media/{filename}"
 
 
-def make_photo(key: str, palette_index: int, variation: int) -> str:
-    width, height = 800, 520
-    sky_top, sky_bottom, hill, hill_dark, road = PHOTO_PALETTES[palette_index % len(PHOTO_PALETTES)]
-    image = gradient_background((width, height), sky_top, sky_bottom)
-    draw = ImageDraw.Draw(image)
-    horizon = int(height * (0.58 + 0.04 * (variation % 3)))
-    sun_x = int(width * (0.2 + 0.18 * (variation % 4)))
-    sun_y = int(horizon * (0.35 + 0.1 * (variation % 2)))
-    draw.ellipse((sun_x - 38, sun_y - 38, sun_x + 38, sun_y + 38), fill=lerp_color((255, 245, 210), hex_to_rgb(sky_bottom), 0.15))
-    hill_color, dark_color = hex_to_rgb(hill), hex_to_rgb(hill_dark)
-    draw.polygon([(0, horizon + 20), (int(width * 0.25), horizon - 70), (int(width * 0.52), horizon + 10),
-                  (int(width * 0.78), horizon - 45), (width, horizon + 15), (width, height), (0, height)], fill=hill_color)
-    draw.polygon([(0, horizon + 50), (int(width * 0.33), horizon - 15), (int(width * 0.6), horizon + 35),
-                  (int(width * 0.85), horizon - 5), (width, horizon + 40), (width, height), (0, height)], fill=dark_color)
-    road_color = hex_to_rgb(road)
-    center = width // 2 + int((variation - 1) * 60)
-    draw.polygon([(center - 22, horizon + 15), (center + 22, horizon + 15),
-                  (center + 190, height), (center - 190, height)], fill=road_color)
-    draw.line([(center, horizon + 20), (center, height)], fill=lerp_color(road_color, (255, 255, 255), 0.45), width=3)
-    # Небольшой силуэт велосипедиста на дороге.
-    rider_x, rider_y = center + 8, horizon + 78
-    wheel_r = 14
-    for offset in (-22, 22):
-        draw.ellipse((rider_x + offset - wheel_r, rider_y - wheel_r,
-                      rider_x + offset + wheel_r, rider_y + wheel_r), outline=(35, 40, 52), width=3)
-    draw.line([(rider_x - 22, rider_y), (rider_x, rider_y - 22), (rider_x + 22, rider_y)], fill=(35, 40, 52), width=3)
-    draw.line([(rider_x, rider_y - 22), (rider_x + 8, rider_y - 44)], fill=(35, 40, 52), width=3)
-    draw.ellipse((rider_x + 1, rider_y - 60, rider_x + 15, rider_y - 46), fill=(35, 40, 52))
+def copy_seed_photo(source_name: str, key: str) -> str:
+    source = SEED_MEDIA / "posts" / source_name
+    if not source.is_file():
+        raise FileNotFoundError(f"Нет фотографии seed: {source}")
     filename = seed_filename("photo", key)
-    save_image(filename, image)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, UPLOAD_DIR / filename)
     return filename
 
 
@@ -326,7 +300,7 @@ async def seed(force: bool = False) -> None:
 
             posts: list[Post] = []
             photos_created = 0
-            for index, (title, text, category, place, photo_count) in enumerate(POSTS):
+            for index, (title, text, category, place, photo_files) in enumerate(POSTS):
                 author = users[index % len(users)]
                 latitude, longitude, place_name = place if place else (None, None, None)
                 post = Post(
@@ -343,8 +317,8 @@ async def seed(force: bool = False) -> None:
                 db.add(post)
                 await db.flush()
                 posts.append(post)
-                for photo_index in range(photo_count):
-                    filename = make_photo(f"{index}:{photo_index}", index + photo_index, photo_index)
+                for photo_index, source_name in enumerate(photo_files):
+                    filename = copy_seed_photo(source_name, f"{index}:{photo_index}")
                     db.add(PostPhoto(post_id=post.id, filename=filename))
                     photos_created += 1
             await db.flush()

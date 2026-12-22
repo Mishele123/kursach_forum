@@ -645,11 +645,13 @@ h1, h2, h3, .logo { font-family: var(--font-heading); font-weight: 800; }
 .comment-pinned-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#e3f2e9;color:var(--green);font-size:10px;font-weight:700;letter-spacing:.04em;line-height:1.4;text-transform:uppercase}
 .comment-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
 .comment-reactions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.comment-reaction{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:3px 9px;border:1px solid #d9e0ec;border-radius:999px;background:#fff;color:#3c4a63;font:inherit;font-size:12px;line-height:1.4;cursor:pointer}
-.comment-reaction:hover:not(:disabled){border-color:#7b8cae;background:#f4f7fc}
-.comment-reaction:focus-visible{outline:2px solid #7b8cae;outline-offset:2px}
-.comment-reaction:disabled{opacity:.65;cursor:default}
-.comment-reaction-active{border-color:var(--green);background:#eef7f2;color:var(--green);font-weight:600}
+.comment-reaction{display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:4px 11px;border:1px solid #b9cdea;border-radius:999px;background:#eef4fd;color:var(--green);font:inherit;font-size:12px;font-weight:600;line-height:1.4;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
+.comment-reaction svg{width:15px;height:15px;flex:0 0 auto}
+.comment-reaction:hover:not(:disabled){border-color:var(--green);background:#dfeafa}
+.comment-reaction:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.comment-reaction:disabled{opacity:.6;cursor:default}
+.comment-reaction-active{border-color:var(--green);background:var(--green);color:#fff}
+.comment-reaction-active:hover:not(:disabled){border-color:#173c8c;background:#173c8c}
 .comment-reaction-count{font-variant-numeric:tabular-nums}
 .comment-reply-button{border:0;background:none;color:var(--green);padding:4px 2px;font-size:12px;font-weight:600;cursor:pointer}
 .comment-reply-button:hover:not(:disabled){text-decoration:underline}

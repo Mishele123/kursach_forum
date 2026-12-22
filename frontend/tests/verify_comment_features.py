@@ -16,7 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 from verify_main_contract import SPA
 
 CREATED = '2026-11-01T10:00:00Z'
-REACTIONS = ('like', 'heart', 'fire', 'laugh')
+REACTIONS = ('like', 'dislike')
 
 
 def make_post(post_id, author, title):
@@ -128,6 +128,9 @@ def check(browser, base, width):
                         status, result = 503, dict(detail='Тестовая ошибка реакции')
                     else:
                         if reaction not in comment['my_reactions']:
+                            for old in list(comment['my_reactions']):
+                                comment['my_reactions'].remove(old)
+                                comment['reactions'][old] -= 1
                             comment['my_reactions'].append(reaction)
                             comment['my_reactions'].sort(key=REACTIONS.index)
                             comment['reactions'][reaction] += 1
@@ -200,13 +203,23 @@ def check(browser, base, width):
         expect(panel.get_by_role('alert')).to_contain_text('Тестовая ошибка реакции')
         expect(foreign_footer.get_by_role('button', name='Нравится: 0', exact=True)).to_be_visible()
         foreign_footer.get_by_role('button', name='Нравится: 0', exact=True).click()
-        liked = foreign_footer.get_by_role('button', name='Нравится: 1', exact=True)
-        expect(liked).to_have_attribute('aria-pressed', 'true')
-        foreign_footer.get_by_role('button', name='Огонь: 0', exact=True).click()
-        expect(foreign_footer.get_by_role('button', name='Огонь: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
-        liked.click()
+        expect(foreign_footer.get_by_role('button', name='Нравится: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
+        # Switching to dislike replaces like; switching back replaces dislike.
+        foreign_footer.get_by_role('button', name='Не нравится: 0', exact=True).click()
+        dislike = foreign_footer.get_by_role('button', name='Не нравится: 1', exact=True)
+        expect(dislike).to_have_attribute('aria-pressed', 'true')
         expect(foreign_footer.get_by_role('button', name='Нравится: 0', exact=True)).to_have_attribute('aria-pressed', 'false')
-        expect(foreign_footer.get_by_role('button', name='Огонь: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
+        foreign_footer.get_by_role('button', name='Нравится: 0', exact=True).click()
+        expect(foreign_footer.get_by_role('button', name='Нравится: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
+        expect(foreign_footer.get_by_role('button', name='Не нравится: 0', exact=True)).to_have_attribute('aria-pressed', 'false')
+        foreign_footer.get_by_role('button', name='Не нравится: 0', exact=True).click()
+        expect(dislike).to_have_attribute('aria-pressed', 'true')
+        expect(foreign_footer.get_by_role('button', name='Нравится: 0', exact=True)).to_have_attribute('aria-pressed', 'false')
+        # Clicking the active reaction removes it.
+        dislike.click()
+        expect(foreign_footer.get_by_role('button', name='Не нравится: 0', exact=True)).to_have_attribute('aria-pressed', 'false')
+        foreign_footer.get_by_role('button', name='Не нравится: 0', exact=True).click()
+        expect(foreign_footer.get_by_role('button', name='Не нравится: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
 
         # Reply to another user's comment; whitespace-only cannot be submitted.
         foreign_footer.get_by_role('button', name='Ответить', exact=True).click()
@@ -237,9 +250,10 @@ def check(browser, base, width):
 
         # Reaction on a reply updates only that reply.
         reply_footer = first_reply.locator(':scope > .comment-content > .comment-footer')
-        reply_footer.get_by_role('button', name='Сердце: 0', exact=True).click()
-        expect(reply_footer.get_by_role('button', name='Сердце: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
-        expect(foreign_footer.get_by_role('button', name='Сердце: 0', exact=True)).to_have_attribute('aria-pressed', 'false')
+        reply_footer.get_by_role('button', name='Нравится: 0', exact=True).click()
+        expect(reply_footer.get_by_role('button', name='Нравится: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
+        expect(foreign_footer.get_by_role('button', name='Нравится: 0', exact=True)).to_have_attribute('aria-pressed', 'false')
+        expect(foreign_footer.get_by_role('button', name='Не нравится: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
 
         # Own reply can be deleted without affecting the parent or sibling reply.
         second_reply = reply_items.nth(1)
@@ -260,11 +274,15 @@ def check(browser, base, width):
         expect(pinned.locator('.comment-pinned-badge')).to_have_text('Закреплён')
         expect(roots).to_have_count(2)
         expect(roots.first).to_have_class(re.compile('comment-item-pinned'))
-        expect(pinned.locator(':scope > .comment-content > .comment-footer .comment-reactions .comment-reaction')).to_have_count(4)
+        expect(pinned.locator(':scope > .comment-content > .comment-footer .comment-reactions .comment-reaction')).to_have_count(2)
         expect(pinned.locator('.comment-replies .comment-item')).to_have_count(1)
         expect(pinned.get_by_role('button', name='Открепить', exact=True)).to_be_visible()
-        expect(pinned.locator(':scope > .comment-content > .comment-footer').get_by_role(
-            'button', name='Нравится: 0', exact=True)).to_be_visible()
+        pinned_footer = pinned.locator(':scope > .comment-content > .comment-footer')
+        expect(pinned_footer.get_by_role('button', name='Не нравится: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
+        expect(pinned_footer.get_by_role('button', name='Нравится: 0', exact=True)).to_have_attribute('aria-pressed', 'false')
+        expect(pinned.locator('.comment-replies .comment-item').locator(
+            ':scope > .comment-content > .comment-footer').get_by_role(
+            'button', name='Нравится: 1', exact=True)).to_have_attribute('aria-pressed', 'true')
 
         # Pinning another root releases the previous pinned comment back into the list.
         roots.filter(has_text='Мой комментарий').get_by_role('button', name='Закрепить', exact=True).click()

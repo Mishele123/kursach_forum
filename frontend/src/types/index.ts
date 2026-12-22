@@ -18,7 +18,7 @@ export interface Bike { id: number; brand: string; model: string; year: number; 
 export interface CreateBikeDto { brand: string; model: string; year: number; }
 export interface AuthResponse { username: string; }
 
-export type CommentReaction = 'like' | 'heart' | 'fire' | 'laugh';
+export type CommentReaction = 'like' | 'dislike';
 export interface Comment {
   id: number; post_id: number; parent_id?: number | null; author: Author; text: string; created_at: string;
   is_pinned?: boolean; reactions?: Record<CommentReaction, number>; my_reactions?: CommentReaction[];

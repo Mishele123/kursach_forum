@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { postsApi } from '../services/api';
+import PhotoUpload from '../components/common/PhotoUpload';
 import type { Post } from '../types';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { usePost } from '../hooks/usePost';
@@ -12,14 +14,15 @@ type PostChanges = Partial<Pick<Post, 'title' | 'text' | 'category' | 'place' | 
 export default function PostDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
-  return <PostDetail key={`${id}:${user?.id ?? 'guest'}`} postId={Number(id)} />;
+  return <PostDetail key={`${id}:${user?.id ?? 'guest'}`} postId={Number(id)} viewerId={user?.id} />;
 }
 
-function PostDetail({ postId }: { postId: number }) {
+function PostDetail({ postId, viewerId }: { postId: number; viewerId?: number }) {
   const navigate = useNavigate();
   const { post, isLoading, error } = usePost(postId);
   const [changes, setChanges] = useState<PostChanges>({});
   const shown = post ? { ...post, ...changes } : null;
+  const remainingPhotos = 10 - (shown?.photos?.length ?? 0);
 
   function updatePost(updated: Post) {
     setChanges(current => ({

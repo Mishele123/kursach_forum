@@ -31,25 +31,26 @@ from shared import new_session_maker
 
 PASSWORD = "TestPassword123"
 SEED_MEDIA = Path(__file__).resolve().parent / "seed_media"
+AVATAR_FONT = SEED_MEDIA / "fonts" / "DejaVuSans-Bold.ttf"
 UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", str(Path(__file__).resolve().parent.parent / "uploads")))
 RNG = random.Random(42)
 
 USERS = [
-    ("alice", "alice@example.com", "Самара", "MTB", ["маршруты", "ремонт"],
+    ("Алиса", "alice@example.com", "Самара", "MTB", ["маршруты", "ремонт"],
      "Катаюсь по лесам и оврагам Самарской Луки, люблю длинные грунтовые петли.", UserRole.USER),
-    ("bob", "bob@example.com", "Москва", "шоссе", ["скорость", "тренировки"],
+    ("Борис", "bob@example.com", "Москва", "шоссе", ["скорость", "тренировки"],
      "Шоссейник по выходным, собираю маршруты по Подмосковью и слежу за каденсом.", UserRole.USER),
-    ("carol", "carol@example.com", "Казань", "BMX", ["трюки", "парк"],
+    ("Карина", "carol@example.com", "Казань", "BMX", ["трюки", "парк"],
      "Тренируюсь в парке, учусь новым трюкам и снимаю прогресс на видео.", UserRole.USER),
-    ("dave", "dave@example.com", "Новосибирск", "гравий", ["путешествия", "снаряжение"],
+    ("Дмитрий", "dave@example.com", "Новосибирск", "гравий", ["путешествия", "снаряжение"],
      "Гоняю гравийные бреветы, ночую в палатках и собираю лёгкий bikepacking-сетап.", UserRole.USER),
-    ("eve", "eve@example.com", "Екатеринбург", "MTB", ["лес", "грязь"],
+    ("Елена", "eve@example.com", "Екатеринбург", "MTB", ["лес", "грязь"],
      "Люблю грязевые трассы и техничные спуски, не боюсь разбитых лесных дорог.", UserRole.USER),
-    ("frank", "frank@example.com", "Санкт-Петербург", "шоссе", ["комьютинг", "погода"],
+    ("Фёдор", "frank@example.com", "Санкт-Петербург", "шоссе", ["комьютинг", "погода"],
      "Езжу на работу круглый год и знаю все питерские ветра и дожди.", UserRole.USER),
-    ("moderator", "moderator@example.com", "Москва", "шоссе", ["сообщество", "порядок"],
+    ("Мария", "moderator@example.com", "Москва", "шоссе", ["сообщество", "порядок"],
      "Помогаю сообществу: слежу за порядком в обсуждениях и отвечаю на жалобы.", UserRole.MODERATOR),
-    ("admin", "admin@example.com", "Казань", "BMX", ["сообщество", "развитие"],
+    ("Артём", "admin@example.com", "Казань", "BMX", ["сообщество", "развитие"],
      "Организатор клуба и администратор форума. Пишите идеи по развитию!", UserRole.ADMIN),
 ]
 
@@ -215,7 +216,7 @@ def make_avatar(username: str, palette_index: int) -> str:
     draw = ImageDraw.Draw(image)
     draw.ellipse((36, 36, size - 36, size - 36), fill=lerp_color(hex_to_rgb(top), (255, 255, 255), 0.16))
     initials = username[:2].upper()
-    font = ImageFont.load_default(size=92)
+    font = ImageFont.truetype(str(AVATAR_FONT), 92)
     box = draw.textbbox((0, 0), initials, font=font)
     x = (size - (box[2] - box[0])) / 2 - box[0]
     y = (size - (box[3] - box[1])) / 2 - box[1]

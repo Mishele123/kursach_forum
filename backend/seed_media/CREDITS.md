@@ -28,3 +28,8 @@
 - **14_derailleur.jpg** — «0085-fahrradsammlung-RalfR.jpg», автор: Ralf Roletschek  - Infos über Fahrräder auf fahrradmonteur.de, лицензия: FAL. Источник: https://commons.wikimedia.org/wiki/File:0085-fahrradsammlung-RalfR.jpg
 - **15_saddle.jpg** — «2011-02-11-fahrraddetail-by-RalfR-30.jpg», автор: Ralf Roletschek  - Fahrradtechnik auf fahrradmonteur.de, лицензия: FAL. Источник: https://commons.wikimedia.org/wiki/File:2011-02-11-fahrraddetail-by-RalfR-30.jpg
 - **16_winter_commute.jpg** — «Cycling in the Snow - Flickr - Kristoffer Trolle.jpg», автор: Kristoffer Trolle, лицензия: CC BY 2.0. Источник: https://commons.wikimedia.org/wiki/File:Cycling_in_the_Snow_-_Flickr_-_Kristoffer_Trolle.jpg
+
+## Шрифт
+
+Для инициалов на аватарах используется `fonts/DejaVuSans-Bold.ttf` (DejaVu Fonts,
+свободная лицензия; полный текст — в `fonts/LICENSE_DEJAVU.txt`).

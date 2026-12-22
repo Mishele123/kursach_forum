@@ -935,3 +935,38 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(current['text'], 'Обновлённый')
         self.assertEqual(current['created_at'], own['created_at'])
         self.assertEqual(next(c for c in comments if c['id'] == foreign['id'])['text'], 'Чужой новый')
+
+    async def test_delete_avatar(self):
+        from io import BytesIO
+        from PIL import Image
+        self.assertEqual((await self.client.delete('/users/me/avatar')).status_code, 401)
+        await self.account()
+        user = (await self.client.get('/users/me')).json()
+        empty = await self.client.delete('/users/me/avatar')
+        self.assertEqual(empty.status_code, 204)
+        self.assertEqual(empty.content, b'')
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'navy').save(image, 'PNG')
+        files = {'file': ('avatar.png', image.getvalue(), 'image/png')}
+        uploaded = await self.client.put('/users/me/avatar', files=files)
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        avatar_url = uploaded.json()['avatar_url']
+        avatar_file = self.app.state.upload_dir / avatar_url.rsplit('/', 1)[-1]
+        self.assertTrue(avatar_file.exists())
+        post = (await self.client.post('/posts', json={
+            'title': 'Аватар', 'text': 'Текст', 'category': 'route'})).json()
+        comment = (await self.client.post(f"/posts/{post['id']}/comments", json={'text': 'Комментарий'})).json()
+        self.assertEqual(post['author']['avatar_url'], avatar_url)
+        self.assertEqual(comment['author']['avatar_url'], avatar_url)
+        removed = await self.client.delete('/users/me/avatar')
+        self.assertEqual(removed.status_code, 204, removed.text)
+        self.assertEqual(removed.content, b'')
+        self.assertFalse(avatar_file.exists())
+        self.assertEqual((await self.client.get(avatar_url)).status_code, 404)
+        self.assertIsNone((await self.client.get('/auth/me')).json()['avatar_url'])
+        self.assertIsNone((await self.client.get('/users/me')).json()['avatar_url'])
+        self.assertIsNone((await self.client.get(f"/users/{user['id']}")).json()['avatar_url'])
+        self.assertIsNone((await self.client.get(f"/posts/{post['id']}")).json()['author']['avatar_url'])
+        self.assertIsNone((await self.client.get(
+            f"/posts/{post['id']}/comments")).json()['items'][0]['author']['avatar_url'])
+        self.assertEqual((await self.client.delete('/users/me/avatar')).status_code, 204)

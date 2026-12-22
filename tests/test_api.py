@@ -1009,3 +1009,55 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                              ('/users/me/bikes/0', 422), ('/users/me/bikes/abc', 422)]:
             response = await self.client.put(path, json=valid)
             self.assertEqual(response.status_code, status, response.text)
+
+    async def test_delete_bike_photo(self):
+        import asyncio
+        from io import BytesIO
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'maroon').save(image, 'PNG')
+        files = {'file': ('bike.png', image.getvalue(), 'image/png')}
+        self.assertEqual((await self.client.delete('/users/me/bikes/1/photo')).status_code, 401)
+        owner = await self.account()
+        user = (await self.client.get('/users/me')).json()
+        bike = (await self.client.post('/users/me/bikes', json={
+            'brand': 'Trek', 'model': 'Marlin', 'year': 2024})).json()
+        no_photo = await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")
+        self.assertEqual(no_photo.status_code, 204)
+        self.assertEqual(no_photo.content, b'')
+        self.assertEqual((await self.client.get('/users/me/bikes')).json()[0]['photo_url'], None)
+        uploaded = await self.client.put(f"/users/me/bikes/{bike['id']}/photo", files=files)
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        photo_url = uploaded.json()['photo_url']
+        photo_file = self.app.state.upload_dir / photo_url.rsplit('/', 1)[-1]
+        self.assertTrue(photo_file.exists())
+        second = (await self.client.post('/users/me/bikes', json={
+            'brand': 'Giant', 'model': 'Escape', 'year': 2023})).json()
+        second_url = (await self.client.put(
+            f"/users/me/bikes/{second['id']}/photo", files=files)).json()['photo_url']
+        await self.account()
+        self.assertEqual((await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")).status_code, 403)
+        self.assertTrue(photo_file.exists())
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        for path, status in [(f"/users/me/bikes/{bike['id']}/photo/extra", 404),
+                             ('/users/me/bikes/2147483647/photo', 404),
+                             ('/users/me/bikes/0/photo', 422), ('/users/me/bikes/abc/photo', 422)]:
+            self.assertEqual((await self.client.delete(path)).status_code, status)
+        removed = await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")
+        self.assertEqual(removed.status_code, 204, removed.text)
+        self.assertEqual(removed.content, b'')
+        self.assertFalse(photo_file.exists())
+        self.assertEqual((await self.client.get(photo_url)).status_code, 404)
+        mine = (await self.client.get('/users/me/bikes')).json()
+        self.assertEqual(next(b for b in mine if b['id'] == bike['id'])['photo_url'], None)
+        public = (await self.client.get(f"/users/{user['id']}")).json()['bikes']
+        self.assertEqual(next(b for b in public if b['id'] == bike['id'])['photo_url'], None)
+        self.assertEqual(next(b for b in public if b['id'] == second['id'])['photo_url'], second_url)
+        self.assertEqual((await self.client.get(second_url)).status_code, 200)
+        self.assertEqual((await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")).status_code, 204)
+        results = await asyncio.gather(
+            self.client.delete(f"/users/me/bikes/{second['id']}/photo"),
+            self.client.delete(f"/users/me/bikes/{second['id']}/photo"),
+        )
+        self.assertEqual([r.status_code for r in results], [204, 204])
+        self.assertEqual((await self.client.get(second_url)).status_code, 404)

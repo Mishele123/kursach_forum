@@ -58,6 +58,25 @@ async def my_bikes(request: Request, db: FromDishka[AsyncSession], sessions: Fro
     return [BikeResponse.model_validate(bike) for bike in bikes]
 
 
+@router.delete('/{bike_id}/photo', status_code=204)
+async def delete_bike_photo(bike_id: Annotated[int, Path(ge=1, le=2147483647)],
+                            request: Request, db: FromDishka[AsyncSession],
+                            sessions: FromDishka[RedisCache]) -> Response:
+    user = await current_user(request, db, sessions)
+    bike = await db.scalar(select(Bike).where(Bike.id == bike_id).with_for_update())
+    if bike is None:
+        raise HTTPException(404, 'Велосипед не найден')
+    if bike.owner_id != user.id:
+        raise HTTPException(403, 'Изменять фотографию может только владелец')
+    filename = bike.photo_filename
+    if filename is None:
+        return Response(status_code=204)
+    bike.photo_filename = None
+    await db.commit()
+    remove_photo(request.app.state.upload_dir, filename)
+    return Response(status_code=204)
+
+
 @router.put('/{bike_id}')
 async def update_bike(bike_id: Annotated[int, Path(ge=1, le=2147483647)], dto: BikeCreate,
                       request: Request, db: FromDishka[AsyncSession],

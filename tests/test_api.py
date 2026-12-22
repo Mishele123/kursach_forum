@@ -899,3 +899,39 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.client.delete(f"/users/me/bikes/{second['id']}"),
         )
         self.assertEqual(sorted(r.status_code for r in results), [204, 404])
+
+    async def test_update_own_comment(self):
+        self.assertEqual((await self.client.put('/posts/1/comments/1', json={'text': 'Текст'})).status_code, 401)
+        owner = await self.account()
+        post = (await self.client.post('/posts', json={
+            'title': 'Редактирование комментариев', 'text': 'Текст', 'category': 'route'})).json()
+        other = (await self.client.post('/posts', json={
+            'title': 'Другой пост', 'text': 'Текст', 'category': 'route'})).json()
+        url = f"/posts/{post['id']}/comments"
+        own = (await self.client.post(url, json={'text': 'Исходный'})).json()
+        await self.account()
+        foreign = (await self.client.post(url, json={'text': 'Чужой'})).json()
+        changed = await self.client.put(f"{url}/{foreign['id']}", json={'text': '  Чужой новый  '})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()['text'], 'Чужой новый')
+        self.assertEqual((await self.client.put(f"{url}/{own['id']}", json={'text': 'Взлом'})).status_code, 403)
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        self.assertEqual((await self.client.put(f"{url}/{foreign['id']}", json={'text': 'Взлом'})).status_code, 403)
+        for payload in [{'text': '   '}, {'text': 'x' * 3001}, {'text': 'Норм', 'author_id': 1}]:
+            self.assertEqual((await self.client.put(f"{url}/{own['id']}", json=payload)).status_code, 422)
+        for path, status in [(f"{url}/2147483647", 404), (f"{url}/0", 422), (f"{url}/abc", 422),
+                             (f"/posts/2147483647/comments/{own['id']}", 404),
+                             (f"/posts/{other['id']}/comments/{own['id']}", 404)]:
+            self.assertEqual((await self.client.put(path, json={'text': 'Новый'})).status_code, status)
+        updated = await self.client.put(f"{url}/{own['id']}", json={'text': '  Обновлённый  '})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        body = updated.json()
+        self.assertEqual(body['text'], 'Обновлённый')
+        for field in ('id', 'post_id', 'created_at'):
+            self.assertEqual(body[field], own[field])
+        self.assertEqual(body['author']['id'], own['author']['id'])
+        comments = (await self.client.get(url)).json()['items']
+        current = next(c for c in comments if c['id'] == own['id'])
+        self.assertEqual(current['text'], 'Обновлённый')
+        self.assertEqual(current['created_at'], own['created_at'])
+        self.assertEqual(next(c for c in comments if c['id'] == foreign['id'])['text'], 'Чужой новый')

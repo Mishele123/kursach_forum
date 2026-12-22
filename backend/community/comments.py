@@ -74,6 +74,24 @@ async def comments(post_id: PostId, db: FromDishka[AsyncSession],
                         next_cursor=rows[limit - 1][0].id if len(rows) > limit else None)
 
 
+@router.put('/{post_id}/comments/{comment_id}')
+async def update_comment(post_id: PostId, comment_id: Annotated[int, Path(ge=1, le=2147483647)],
+                         dto: CommentCreate, request: Request, db: FromDishka[AsyncSession],
+                         sessions: FromDishka[RedisCache]) -> CommentResponse:
+    user = await current_user(request, db, sessions)
+    comment = await db.scalar(select(Comment).where(Comment.id == comment_id,
+                              Comment.post_id == post_id).with_for_update())
+    if comment is None:
+        raise HTTPException(404, 'Комментарий не найден')
+    if comment.author_id != user.id:
+        raise HTTPException(403, 'Изменять комментарий может только его автор')
+    comment.text = dto.text
+    await db.flush()
+    result = response(comment, user)
+    await db.commit()
+    return result
+
+
 @router.delete('/{post_id}/comments/{comment_id}', status_code=204)
 async def delete_comment(post_id: PostId, comment_id: Annotated[int, Path(ge=1, le=2147483647)],
                          request: Request, db: FromDishka[AsyncSession],

@@ -1,6 +1,6 @@
 import axios from 'axios';
 import type { ModerationRole, PeoplePage, PeopleFilters, PublicProfile } from '../types';
-import type { Comment, CommentsPage, User, CreateUserDto, LoginDto, UpdateUserDto, AuthResponse, Post, CreatePostDto, Bike, CreateBikeDto, FeedResponse } from '../types';
+import type { Comment, CommentReactionResponse, CommentsPage, User, CreateUserDto, LoginDto, UpdateUserDto, AuthResponse, Post, CreatePostDto, Bike, CreateBikeDto, FeedResponse } from '../types';
 const baseURL = import.meta.env.VITE_API_URL || '/api';
 const api = axios.create({ baseURL, withCredentials: true });
 export const authApi = {
@@ -69,10 +69,18 @@ export default api;
 
 export const commentsApi = {
  getComments: async (postId: number, cursor?: number) => (await api.get<CommentsPage>(`/posts/${postId}/comments`, {params: {limit: 10, cursor}})).data,
- createComment: async (postId: number, text: string) => (await api.post<Comment>(`/posts/${postId}/comments`, {text})).data,
+ createComment: async (postId: number, text: string, parentId?: number) => (await api.post<Comment>(`/posts/${postId}/comments`, parentId ? {text, parent_id: parentId} : {text})).data,
  updateComment: async (postId: number, commentId: number, text: string) => (await api.put<Comment>(`/posts/${postId}/comments/${commentId}`, {text})).data,
  deleteComment: async (postId: number, commentId: number) => { await api.delete(`/posts/${postId}/comments/${commentId}`); },
  moderateComment: async (postId: number, id: number) => {
    await api.delete(`/posts/${postId}/comments/${id}/moderation`);
  },
+ setReaction: async (postId: number, commentId: number, reaction: string) =>
+   (await api.put<CommentReactionResponse>(`/posts/${postId}/comments/${commentId}/reactions/${reaction}`)).data,
+ removeReaction: async (postId: number, commentId: number, reaction: string) =>
+   (await api.delete<CommentReactionResponse>(`/posts/${postId}/comments/${commentId}/reactions/${reaction}`)).data,
+ pinComment: async (postId: number, commentId: number) =>
+   (await api.put<Comment>(`/posts/${postId}/comments/${commentId}/pin`)).data,
+ unpinComment: async (postId: number, commentId: number) =>
+   (await api.delete<Comment>(`/posts/${postId}/comments/${commentId}/pin`)).data,
 };

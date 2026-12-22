@@ -49,7 +49,7 @@ function PostDetail({ postId, viewerId }: { postId: number; viewerId?: number })
         <h2>Добавить фотографии</h2>
         <PhotoUpload maximum={remainingPhotos} upload={uploadPhotos} />
       </div>}
-      <Comments postId={shown.id} />
+      <Comments postId={shown.id} postAuthorId={shown.author.id} />
     </>}
   </section>;
 }

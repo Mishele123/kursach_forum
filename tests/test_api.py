@@ -813,3 +813,48 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(sorted(r.status_code for r in results), [200, 404])
         self.assertEqual(len((await self.client.get(f'/posts/{pid}')).json()['photos']), 9)
+
+    async def test_delete_own_comment(self):
+        owner = await self.account()
+        post = (await self.client.post('/posts', json={
+            'title': 'Удаление комментариев', 'text': 'Текст', 'category': 'route'})).json()
+        other = (await self.client.post('/posts', json={
+            'title': 'Другой пост', 'text': 'Текст', 'category': 'route'})).json()
+        url = f"/posts/{post['id']}/comments"
+        own_ids = []
+        for i in range(5):
+            response = await self.client.post(url, json={'text': f'Комментарий {i}'})
+            self.assertEqual(response.status_code, 201, response.text)
+            own_ids.append(response.json()['id'])
+        await self.account()
+        foreign_comment = (await self.client.post(url, json={'text': 'Чужой комментарий'})).json()
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 403)
+        self.client.cookies.clear()
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 401)
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 204)
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 404)
+        self.assertEqual((await self.client.delete(f"{url}/{foreign_comment['id']}")).status_code, 403)
+        for path, status in [(f"{url}/{2147483647}", 404), (f"{url}/0", 422), (f"{url}/abc", 422),
+                             (f"/posts/2147483647/comments/{own_ids[1]}", 404),
+                             (f"/posts/{other['id']}/comments/{own_ids[1]}", 404),
+                             (f"/posts/{other['id']}/comments/{foreign_comment['id']}", 404)]:
+            self.assertEqual((await self.client.delete(path)).status_code, status)
+        own_other = (await self.client.post(f"/posts/{other['id']}/comments", json={'text': 'Свой в другом'})).json()
+        self.assertEqual((await self.client.delete(f"{url}/{own_other['id']}")).status_code, 404)
+        self.assertEqual((await self.client.delete(
+            f"/posts/{other['id']}/comments/{own_other['id']}")).status_code, 204)
+        expected = [foreign_comment['id'], *own_ids[:0:-1]]
+        seen = []
+        cursor = None
+        for _ in range(5):
+            params = {'limit': 2}
+            if cursor is not None:
+                params['cursor'] = cursor
+            page = (await self.client.get(url, params=params)).json()
+            seen.extend(c['id'] for c in page['items'])
+            cursor = page['next_cursor']
+            if cursor is None:
+                break
+        self.assertEqual(seen, expected)
+        self.assertNotIn(own_ids[0], seen)

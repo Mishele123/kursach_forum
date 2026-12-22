@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, String, CheckConstraint, Index, Numeric, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, CheckConstraint, Index, Numeric, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 from shared import Base
 
@@ -39,11 +39,16 @@ class Bike(Base):
 
 class Comment(Base):
     __tablename__ = 'comments'
-    __table_args__ = (Index('ix_comments_post_id_id', 'post_id', 'id'),)
+    __table_args__ = (
+        Index('ix_comments_post_id_id', 'post_id', 'id'),
+        Index('uq_comments_post_pinned', 'post_id', unique=True, postgresql_where=text('is_pinned')),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     post_id: Mapped[int] = mapped_column(ForeignKey('posts.id', ondelete='CASCADE'))
     author_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey('comments.id', ondelete='CASCADE'), index=True)
     text: Mapped[str] = mapped_column(String(3000))
+    is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false(), default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -51,6 +56,16 @@ class PostLike(Base):
     __tablename__ = 'post_likes'
     post_id: Mapped[int] = mapped_column(ForeignKey('posts.id', ondelete='CASCADE'), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True, index=True)
+
+
+class CommentReaction(Base):
+    __tablename__ = 'comment_reactions'
+    __table_args__ = (
+        CheckConstraint("reaction IN ('like', 'heart', 'fire', 'laugh')", name='ck_comment_reactions_type'),
+    )
+    comment_id: Mapped[int] = mapped_column(ForeignKey('comments.id', ondelete='CASCADE'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True, index=True)
+    reaction: Mapped[str] = mapped_column(String(16), primary_key=True)
 
 
 class PostPhoto(Base):

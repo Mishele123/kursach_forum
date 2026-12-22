@@ -91,6 +91,10 @@
   font-weight: 400;
 }
 .post-edit-fields textarea { resize: vertical; }
+.post-edit-fields .upload-area { padding: 14px; }
+.post-edit-fields .photo-previews { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+.post-edit-fields .photo-previews img { height: 92px; margin: 0; object-fit: cover; }
+.post-edit-fields .photo-previews button { min-height: 36px; text-align: left; }
 .post-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .post-action-dialog .post-danger-button { background: #ad2924; color: #fff; }
 .post-action-dialog .post-danger-button:hover { background: #91201c; }

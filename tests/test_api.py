@@ -728,3 +728,88 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.client.cookies.set('session_id', moderator_cookie)
         self.assertEqual((await self.client.get('/auth/me')).json()['role'], 'user')
         self.assertEqual((await self.client.delete('/posts/2147483647/moderation')).status_code, 403)
+
+    async def test_delete_post_photo(self):
+        from io import BytesIO
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'purple').save(image, 'PNG')
+        photo = ('files', ('photo.png', image.getvalue(), 'image/png'))
+        owner = await self.account()
+        post = (await self.client.post('/posts/with-photos', data={
+            'title': 'Удаление фото', 'text': 'Галерея', 'category': 'route'},
+            files=[photo, photo, photo])).json()
+        other = (await self.client.post('/posts/with-photos', data={
+            'title': 'Другая галерея', 'text': 'Фото', 'category': 'route'}, files=[photo])).json()
+        pid = post['id']
+        gallery = post['photos']
+        upload_dir = self.app.state.upload_dir
+
+        def stored(url):
+            return upload_dir / url.rsplit('/', 1)[-1]
+
+        self.assertEqual(len(gallery), 3)
+        self.assertTrue(all(stored(item['url']).exists() for item in gallery))
+        self.client.cookies.clear()
+        self.assertEqual((await self.client.delete(f"/posts/{pid}/photos/{gallery[0]['id']}")).status_code, 401)
+        await self.account()
+        self.assertEqual((await self.client.delete(f"/posts/{pid}/photos/{gallery[0]['id']}")).status_code, 403)
+        self.assertTrue(stored(gallery[0]['url']).exists())
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        for photo_id, status in [(0, 422), ('abc', 422), (2147483647, 404)]:
+            self.assertEqual((await self.client.delete(f'/posts/{pid}/photos/{photo_id}')).status_code, status)
+        self.assertEqual((await self.client.delete(f"/posts/2147483647/photos/{gallery[0]['id']}")).status_code, 404)
+        self.assertEqual((await self.client.delete(
+            f"/posts/{pid}/photos/{other['photos'][0]['id']}")).status_code, 404)
+        self.assertEqual((await self.client.get(f"/posts/{other['id']}")).json()['photos'], other['photos'])
+        removed = await self.client.delete(f"/posts/{pid}/photos/{gallery[0]['id']}")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        updated = removed.json()
+        self.assertEqual(updated['photos'], gallery[1:])
+        self.assertEqual(updated['photo_url'], gallery[1]['url'])
+        self.assertFalse(stored(gallery[0]['url']).exists())
+        self.assertEqual((await self.client.get(gallery[0]['url'])).status_code, 404)
+        self.assertEqual((await self.client.get(f'/posts/{pid}')).json()['photos'], gallery[1:])
+        feed = (await self.client.get('/posts', params={'q': 'Удаление фото', 'limit': 100})).json()['items']
+        feed_post = next(p for p in feed if p['id'] == pid)
+        self.assertEqual(feed_post['photo_url'], gallery[1]['url'])
+        self.assertEqual(feed_post['photos'], gallery[1:])
+        updated = (await self.client.delete(f"/posts/{pid}/photos/{gallery[2]['id']}")).json()
+        self.assertEqual(updated['photos'], [gallery[1]])
+        self.assertEqual(updated['photo_url'], gallery[1]['url'])
+        self.assertFalse(stored(gallery[2]['url']).exists())
+        updated = (await self.client.delete(f"/posts/{pid}/photos/{gallery[1]['id']}")).json()
+        self.assertEqual(updated['photos'], [])
+        self.assertIsNone(updated['photo_url'])
+        self.assertFalse(stored(gallery[1]['url']).exists())
+        self.assertEqual((await self.client.delete(f"/posts/{pid}/photos/{gallery[1]['id']}")).status_code, 404)
+        self.assertEqual((await self.client.get(f'/posts/{pid}')).json()['photo_url'], None)
+
+    async def test_delete_post_photo_frees_gallery_slot_and_is_serialized(self):
+        import asyncio
+        from io import BytesIO
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'orange').save(image, 'PNG')
+        photo = ('files', ('photo.png', image.getvalue(), 'image/png'))
+        await self.account()
+        post = (await self.client.post('/posts/with-photos', data={
+            'title': 'Лимит галереи', 'text': 'Десять фото', 'category': 'route'},
+            files=[photo] * 10)).json()
+        pid = post['id']
+        endpoint = f'/posts/{pid}/photos'
+        self.assertEqual(len(post['photos']), 10)
+        self.assertEqual((await self.client.post(endpoint, files=[photo])).status_code, 422)
+        removed = await self.client.delete(f"{endpoint}/{post['photos'][0]['id']}")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(len(removed.json()['photos']), 9)
+        added = await self.client.post(endpoint, files=[photo])
+        self.assertEqual(added.status_code, 201, added.text)
+        self.assertEqual(len(added.json()['photos']), 10)
+        target = added.json()['photos'][-1]
+        results = await asyncio.gather(
+            self.client.delete(f"{endpoint}/{target['id']}"),
+            self.client.delete(f"{endpoint}/{target['id']}"),
+        )
+        self.assertEqual(sorted(r.status_code for r in results), [200, 404])
+        self.assertEqual(len((await self.client.get(f'/posts/{pid}')).json()['photos']), 9)

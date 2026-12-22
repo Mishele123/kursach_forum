@@ -39,6 +39,12 @@ function sortRoots(list: Comment[]): Comment[] {
 function insertRoot(list: Comment[], comment: Comment): Comment[] {
   return sortRoots([comment, ...list.filter(item => item.id !== comment.id)]);
 }
+function countComment(comment: Comment): number {
+  return 1 + (comment.replies ?? []).reduce((total, reply) => total + countComment(reply), 0);
+}
+function countComments(items: Comment[], pinned: Comment | null): number {
+  return (pinned ? countComment(pinned) : 0) + items.reduce((total, item) => total + countComment(item), 0);
+}
 function updateInTree(comment: Comment, id: number, update: (item: Comment) => Comment): Comment {
   if (comment.id === id) return update(comment);
   const replies = comment.replies ?? [];
@@ -294,9 +300,10 @@ export default function Comments({ postId, postAuthorId }: { postId: number; pos
       </div>
     </article>;
   }
+  const totalComments = countComments(items, pinned);
   return <section className="velo-card comments-panel" aria-labelledby="comments-heading">
     <div className="comments-heading"><h2 id="comments-heading">Комментарии</h2>
-      {!!items.length && <span className="comments-count" title="Количество загруженных комментариев" aria-label={`Загружено комментариев: ${items.length}${next !== null ? ', есть ещё' : ''}`}>{items.length}{next !== null ? '+' : ''}</span>}
+      {!!totalComments && <span className="comments-count" title="Количество загруженных комментариев" aria-label={`Загружено комментариев: ${totalComments}${next !== null ? ', есть ещё' : ''}`}>{totalComments}{next !== null ? '+' : ''}</span>}
     </div>
     <p className="subtitle">Обсудите маршрут и поделитесь опытом</p>
     {authLoading ? <p role="status">Проверка входа…</p> : user ?

@@ -193,6 +193,7 @@ def check(browser, base, width):
         page.reload()
         roots = panel.locator('.comments-list > .comment-item')
         expect(roots).to_have_count(2)
+        expect(panel.locator('.comments-count')).to_have_text('2')
         own_root = roots.filter(has_text='Мой комментарий')
         foreign_root = roots.filter(has_text='Чужой комментарий')
         own_footer = own_root.locator(':scope > .comment-content > .comment-footer')
@@ -234,6 +235,7 @@ def check(browser, base, width):
         expect(reply_form).to_have_count(0)
         reply_items = foreign_root.locator(':scope > .comment-content > .comment-replies > .comment-item')
         expect(reply_items).to_have_count(1)
+        expect(panel.locator('.comments-count')).to_have_text('3')
         first_reply = reply_items.first
         expect(first_reply).to_contain_text('Ответ на чужой <b>текст</b>')
         assert first_reply.locator('b').count() == 0
@@ -245,6 +247,7 @@ def check(browser, base, width):
         reply_on_reply_form.get_by_label('Ответ на комментарий', exact=True).fill('Уточнение к ответу')
         reply_on_reply_form.get_by_role('button', name='Отправить ответ', exact=True).click()
         expect(reply_items).to_have_count(2)
+        expect(panel.locator('.comments-count')).to_have_text('4')
         expect(reply_items.nth(1)).to_contain_text('Уточнение к ответу')
         expect(foreign_root.locator(':scope > .comment-content > .comment-replies > .comment-item .comment-replies')).to_have_count(0)
 
@@ -263,6 +266,7 @@ def check(browser, base, width):
         dialog.get_by_role('button', name='Удалить', exact=True).click()
         expect(dialog).to_have_count(0)
         expect(reply_items).to_have_count(1)
+        expect(panel.locator('.comments-count')).to_have_text('3')
         expect(panel.get_by_role('status')).to_contain_text('Комментарий удалён')
 
         # Post author pins a foreign root comment: it moves to the top with reactions and replies.
@@ -331,6 +335,7 @@ def check(browser, base, width):
         expect(panel.get_by_role('status')).to_contain_text('Комментарий удалён')
         expect(panel.locator('.comments-list > .comment-item')).to_have_count(1)
         expect(panel.locator('.comments-list > .comment-item')).to_contain_text('Чужой комментарий')
+        expect(panel.locator('.comments-count')).to_have_text('2')
 
         assert not failures, failures
         assert not page.evaluate('document.documentElement.scrollWidth > innerWidth')

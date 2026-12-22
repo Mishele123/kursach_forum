@@ -24,8 +24,16 @@ function PostDetail({ postId, viewerId }: { postId: number; viewerId?: number })
   const shown = post ? { ...post, ...changes } : null;
   const remainingPhotos = 10 - (shown?.photos?.length ?? 0);
 
-  function updatePost({ title, text, category, place }: Post) {
-    setChanges(current => ({ ...current, title, text, category, place }));
+  function updatePost(updated: Post) {
+    setChanges(current => ({
+      ...current,
+      title: updated.title,
+      text: updated.text,
+      category: updated.category,
+      place: updated.place,
+      photo_url: updated.photo_url,
+      photos: updated.photos,
+    }));
   }
 
   async function uploadPhotos(files: File[]) {

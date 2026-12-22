@@ -3,6 +3,7 @@ import type { PointerEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { authApi, errorMessage } from '../services/api';
 import AvatarImage from './common/AvatarImage';
+import ModerationDialog from './common/ModerationDialog';
 
 const SIZE = 320;
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -28,6 +29,7 @@ export default function AvatarEditor() {
   const [error, setError] = useState('');
   const [cropError, setCropError] = useState('');
   const [notice, setNotice] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => () => { selection.current += 1; }, []);
   useEffect(() => {
@@ -135,6 +137,8 @@ export default function AvatarEditor() {
           <span>{loading ? 'Открываем…' : draft ? 'Выбрать другое фото' : 'Добавить фото'}</span>
         </button>
         <p className="avatar-crop-hint">JPEG / PNG · до 5 МБ и 20 Мп</p>
+        {user?.avatar_url && !draft && <button type="button" className="avatar-remove-button" disabled={loading || saving}
+          onClick={() => { setError(''); setNotice(''); setConfirmDelete(true); }}>Удалить аватар</button>}
         {draft && <p className="avatar-draft-notice" role="status">Изменения ещё не сохранены</p>}
       </div>
     </div>
@@ -164,5 +168,11 @@ export default function AvatarEditor() {
       {cropError && <p className="error" role="alert">{cropError}</p>}
       <div className="avatar-crop-actions"><button type="button" disabled={applying} onClick={() => setSource(null)}>Отмена</button><button type="button" className="velo-button" disabled={applying || !source} onClick={apply}>{applying ? 'Обрабатываем…' : 'Применить'}</button></div>
     </dialog>
+    {confirmDelete && <ModerationDialog title="Удалить аватар?" confirm="Удалить аватар" destructive
+      onSubmit={async () => { await authApi.deleteAvatar(); await refreshUser(); }}
+      onSuccess={() => { setDraft(null); setNotice('Аватар удалён'); }}
+      onClose={() => setConfirmDelete(false)}>
+      <p>Фотография профиля будет удалена. Вместо неё будет показана заглушка с буквой имени.</p>
+    </ModerationDialog>}
   </section>;
 }

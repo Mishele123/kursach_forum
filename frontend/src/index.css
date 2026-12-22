@@ -590,3 +590,52 @@ h1, h2, h3, .logo { font-family: var(--font-heading); font-weight: 800; }
   border-color: var(--green);
   font-weight: 700;
 }
+
+/* Owner actions for gallery photos, comments, garage bikes and avatar. */
+.photo-dialog .gallery-photo-owner{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.gallery-delete-button,.garage-photo-remove,.avatar-remove-button{border:0;background:none;color:#a3463c;font-size:12px;font-weight:600;padding:6px 2px;cursor:pointer}
+.gallery-delete-button:hover,.garage-photo-remove:hover,.avatar-remove-button:hover{text-decoration:underline}
+.gallery-delete-button:disabled,.garage-photo-remove:disabled,.avatar-remove-button:disabled{opacity:.55;cursor:wait;text-decoration:none}
+.gallery-delete-confirm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:12px 14px;border:1px solid #e4cfc8;border-radius:6px;background:#fcf7f4;color:#7c3a2e;font-size:13px;line-height:1.5}
+.gallery-delete-confirm>span{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+.gallery-delete-actions{display:flex;gap:8px;flex-wrap:wrap}
+.gallery-delete-actions button{border:0;background:#e6eaf3;color:#223760;border-radius:6px;padding:8px 14px;min-height:36px;font-size:12px;font-weight:600}
+.gallery-delete-actions button:hover{background:#d5dcea}
+.gallery-delete-actions .post-danger-button{background:#ad2924;color:#fff}
+.gallery-delete-actions .post-danger-button:hover{background:#91201c}
+.gallery-delete-actions button:disabled{opacity:.55;cursor:not-allowed}
+.gallery-photo-owner>.error{margin-top:12px}
+
+.comment-actions{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.comments-panel .comment-actions .comment-moderation-menu{margin-left:0}
+.comment-owner-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.comment-owner-actions button{border:0;background:none;color:var(--green);font-size:12px;font-weight:600;padding:4px 2px;cursor:pointer}
+.comment-owner-actions .comment-delete-button{color:#a3463c}
+.comment-owner-actions button:hover{text-decoration:underline}
+.comment-owner-actions button:disabled{opacity:.55;cursor:wait;text-decoration:none}
+.comment-edit-form{margin:8px 0 0;display:grid;gap:10px}
+.comment-edit-form textarea{width:100%;min-height:96px;border:1px solid #7b8cae;border-radius:6px;padding:12px 14px;background:#fff;color:var(--ink);font:inherit;font-size:14px;line-height:1.6;resize:vertical}
+.comment-edit-form textarea:focus{outline:2px solid #7b8cae;outline-offset:2px}
+.comment-edit-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
+.comment-edit-actions small{margin-right:auto;font-size:11px;color:var(--muted)}
+.comment-edit-actions button:not(.velo-button){border:0;background:none;color:var(--muted);padding:8px 4px;font-size:12px;cursor:pointer}
+.comment-edit-actions button:not(.velo-button):hover{color:var(--green);text-decoration:underline}
+.comment-edit-actions .velo-button{min-height:38px;padding:9px 16px;font-size:12px}
+.comment-edit-actions button:disabled{opacity:.55;cursor:wait;text-decoration:none}
+
+.garage-bike-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.garage-bike-action{flex:1 1 120px;border:1px solid #aab3c5;border-radius:6px;background:#fff;color:var(--green);padding:9px 12px;font-size:12px;font-weight:600;cursor:pointer}
+.garage-bike-action:hover{background:#ebeff7}
+.garage-bike-action.garage-bike-delete{color:#a3463c;border-color:#e4cfc8}
+.garage-bike-action.garage-bike-delete:hover{background:#fcf7f4;border-color:#cfa89b}
+.garage-bike-action:disabled{opacity:.55;cursor:not-allowed}
+.garage-bike-notice{margin:10px 0 0;font-size:12px;color:var(--muted)}
+.garage-photo-remove{display:block;margin:10px auto 0}
+.garage-bike-edit{display:grid;gap:14px;min-width:0}
+.garage-bike-edit-fields{display:grid;gap:12px}
+.garage-bike-edit-fields label{display:grid;gap:5px;font-size:12px;font-weight:600;color:#262e3e}
+.garage-bike-edit-fields input{width:100%;min-width:0;min-height:42px;border:1px solid #cad0db;border-radius:6px;background:#fff;color:var(--ink);padding:10px 12px;font:inherit;font-size:14px}
+.garage-bike-edit-fields input:focus{outline:2px solid #8a97b1;outline-offset:2px}
+.garage-edit-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.garage-edit-actions .velo-button{border-radius:6px;font-size:12px;padding:10px 14px}
+.avatar-remove-button{align-self:flex-start;padding:4px 0}

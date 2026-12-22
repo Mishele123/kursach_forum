@@ -8,10 +8,10 @@ import { bikesApi, errorMessage } from '../services/api';
 import { Button, Input, Loading } from '../components/common';
 
 export function BikesPage() {
-  const { bikes, isLoading, error, refetch } = useBikes();
+  const { bikes, isLoading, error, refetch, updateBike, removeBike } = useBikes();
   return <section className="velo-page garage-page">
     <header className="garage-page-heading"><div><h1>Мои велосипеды{!isLoading && !error && <span className="profile-count">{bikes.length}</span>}</h1><p className="subtitle">Ваш гараж. У каждого велосипеда своя история.</p></div><Link className="velo-button" to="/bikes/add">+ Добавить велосипед</Link></header>
-    {isLoading ? <Loading /> : error ? <div className="velo-card error" role="alert"><p>{error}</p><button type="button" className="velo-button secondary" onClick={refetch}>Повторить</button></div> : bikes.length > 0 ? <><div className="garage-bikes-grid">{bikes.map(bike => <GarageBikeCard key={bike.id} bike={bike} onSaved={refetch} />)}</div><p className="garage-photo-help">Фотография поможет быстрее узнать велосипед в вашем гараже.</p></> : <div className="velo-card garage-empty"><h2>Всё начинается с велосипеда.</h2><p>Добавьте свой первый байк в гараж. Фотографию можно загрузить позже.</p><Link className="velo-button secondary" to="/bikes/add">Добавить первый велосипед</Link></div>}
+    {isLoading ? <Loading /> : error ? <div className="velo-card error" role="alert"><p>{error}</p><button type="button" className="velo-button secondary" onClick={refetch}>Повторить</button></div> : bikes.length > 0 ? <><div className="garage-bikes-grid">{bikes.map(bike => <GarageBikeCard key={bike.id} bike={bike} onUpdated={updateBike} onDeleted={removeBike} />)}</div><p className="garage-photo-help">Фотография поможет быстрее узнать велосипед в вашем гараже.</p></> : <div className="velo-card garage-empty"><h2>Всё начинается с велосипеда.</h2><p>Добавьте свой первый байк в гараж. Фотографию можно загрузить позже.</p><Link className="velo-button secondary" to="/bikes/add">Добавить первый велосипед</Link></div>}
   </section>;
 }
 export function AddBikePage() {

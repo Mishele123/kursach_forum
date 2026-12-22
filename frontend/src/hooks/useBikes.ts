@@ -36,11 +36,21 @@ export const useBikes = () => {
     }
   };
 
+  const updateBike = (updated: Bike) => {
+    setBikes(prev => prev.map(bike => bike.id === updated.id ? updated : bike));
+  };
+
+  const removeBike = (id: number) => {
+    setBikes(prev => prev.filter(bike => bike.id !== id));
+  };
+
   return {
     bikes,
     isLoading,
     error,
     refetch: fetchBikes,
     createBike,
+    updateBike,
+    removeBike,
   };
 };

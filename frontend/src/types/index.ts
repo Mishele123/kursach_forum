@@ -18,5 +18,11 @@ export interface Bike { id: number; brand: string; model: string; year: number; 
 export interface CreateBikeDto { brand: string; model: string; year: number; }
 export interface AuthResponse { username: string; }
 
-export interface Comment { id: number; post_id: number; author: Author; text: string; created_at: string; }
-export interface CommentsPage { items: Comment[]; next_cursor: number | null; }
+export type CommentReaction = 'like' | 'dislike';
+export interface Comment {
+  id: number; post_id: number; parent_id?: number | null; author: Author; text: string; created_at: string;
+  is_pinned?: boolean; reactions?: Record<CommentReaction, number>; my_reactions?: CommentReaction[];
+  replies?: Comment[];
+}
+export interface CommentReactionResponse { comment_id: number; reactions: Record<CommentReaction, number>; my_reactions: CommentReaction[]; }
+export interface CommentsPage { items: Comment[]; pinned?: Comment | null; next_cursor: number | null; }

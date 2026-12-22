@@ -21,15 +21,32 @@ function PostDetail({ postId }: { postId: number }) {
   const [changes, setChanges] = useState<PostChanges>({});
   const shown = post ? { ...post, ...changes } : null;
 
-  function updatePost({ title, text, category, place, photo_url, photos }: Post) {
-    setChanges({ title, text, category, place, photo_url, photos });
+  function updatePost(updated: Post) {
+    setChanges(current => ({
+      ...current,
+      title: updated.title,
+      text: updated.text,
+      category: updated.category,
+      place: updated.place,
+      photo_url: updated.photo_url,
+      photos: updated.photos,
+    }));
+  }
+
+  async function uploadPhotos(files: File[]) {
+    const { photo_url, photos } = await postsApi.addPhotos(postId, files);
+    setChanges(current => ({ ...current, photo_url, photos }));
   }
 
   return <section className="velo-page">
     <Link to="/feed">← Вернуться в ленту</Link>
     {isLoading ? <Loading /> : error || !shown ? <p role="alert">Публикация не найдена или недоступна.</p> : <>
       <PostCard post={shown} onUpdate={updatePost} onDelete={() => navigate('/feed', { replace: true })} />
-      <Comments postId={shown.id} />
+      {viewerId === shown.author.id && remainingPhotos > 0 && <div className="velo-card">
+        <h2>Добавить фотографии</h2>
+        <PhotoUpload maximum={remainingPhotos} upload={uploadPhotos} />
+      </div>}
+      <Comments postId={shown.id} postAuthorId={shown.author.id} />
     </>}
   </section>;
 }

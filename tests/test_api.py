@@ -297,7 +297,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         await self.account()
         post = (await self.client.post('/posts', json={'title':'Обсуждение','text':'Текст','category':'route'})).json()
         url = f"/posts/{post['id']}/comments"
-        self.assertEqual((await self.client.get(url)).json(), {'items': [], 'next_cursor': None})
+        self.assertEqual((await self.client.get(url)).json(), {'items': [], 'pinned': None, 'next_cursor': None})
         self.client.cookies.clear()
         self.assertEqual((await self.client.post(url, json={'text':'Гость'})).status_code, 401)
         dto = await self.account()
@@ -728,3 +728,606 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.client.cookies.set('session_id', moderator_cookie)
         self.assertEqual((await self.client.get('/auth/me')).json()['role'], 'user')
         self.assertEqual((await self.client.delete('/posts/2147483647/moderation')).status_code, 403)
+
+    async def test_delete_post_photo(self):
+        from io import BytesIO
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'purple').save(image, 'PNG')
+        photo = ('files', ('photo.png', image.getvalue(), 'image/png'))
+        owner = await self.account()
+        post = (await self.client.post('/posts/with-photos', data={
+            'title': 'Удаление фото', 'text': 'Галерея', 'category': 'route'},
+            files=[photo, photo, photo])).json()
+        other = (await self.client.post('/posts/with-photos', data={
+            'title': 'Другая галерея', 'text': 'Фото', 'category': 'route'}, files=[photo])).json()
+        pid = post['id']
+        gallery = post['photos']
+        upload_dir = self.app.state.upload_dir
+
+        def stored(url):
+            return upload_dir / url.rsplit('/', 1)[-1]
+
+        self.assertEqual(len(gallery), 3)
+        self.assertTrue(all(stored(item['url']).exists() for item in gallery))
+        self.client.cookies.clear()
+        self.assertEqual((await self.client.delete(f"/posts/{pid}/photos/{gallery[0]['id']}")).status_code, 401)
+        await self.account()
+        self.assertEqual((await self.client.delete(f"/posts/{pid}/photos/{gallery[0]['id']}")).status_code, 403)
+        self.assertTrue(stored(gallery[0]['url']).exists())
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        for photo_id, status in [(0, 422), ('abc', 422), (2147483647, 404)]:
+            self.assertEqual((await self.client.delete(f'/posts/{pid}/photos/{photo_id}')).status_code, status)
+        self.assertEqual((await self.client.delete(f"/posts/2147483647/photos/{gallery[0]['id']}")).status_code, 404)
+        self.assertEqual((await self.client.delete(
+            f"/posts/{pid}/photos/{other['photos'][0]['id']}")).status_code, 404)
+        self.assertEqual((await self.client.get(f"/posts/{other['id']}")).json()['photos'], other['photos'])
+        removed = await self.client.delete(f"/posts/{pid}/photos/{gallery[0]['id']}")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        updated = removed.json()
+        self.assertEqual(updated['photos'], gallery[1:])
+        self.assertEqual(updated['photo_url'], gallery[1]['url'])
+        self.assertFalse(stored(gallery[0]['url']).exists())
+        self.assertEqual((await self.client.get(gallery[0]['url'])).status_code, 404)
+        self.assertEqual((await self.client.get(f'/posts/{pid}')).json()['photos'], gallery[1:])
+        feed = (await self.client.get('/posts', params={'q': 'Удаление фото', 'limit': 100})).json()['items']
+        feed_post = next(p for p in feed if p['id'] == pid)
+        self.assertEqual(feed_post['photo_url'], gallery[1]['url'])
+        self.assertEqual(feed_post['photos'], gallery[1:])
+        updated = (await self.client.delete(f"/posts/{pid}/photos/{gallery[2]['id']}")).json()
+        self.assertEqual(updated['photos'], [gallery[1]])
+        self.assertEqual(updated['photo_url'], gallery[1]['url'])
+        self.assertFalse(stored(gallery[2]['url']).exists())
+        updated = (await self.client.delete(f"/posts/{pid}/photos/{gallery[1]['id']}")).json()
+        self.assertEqual(updated['photos'], [])
+        self.assertIsNone(updated['photo_url'])
+        self.assertFalse(stored(gallery[1]['url']).exists())
+        self.assertEqual((await self.client.delete(f"/posts/{pid}/photos/{gallery[1]['id']}")).status_code, 404)
+        self.assertEqual((await self.client.get(f'/posts/{pid}')).json()['photo_url'], None)
+
+    async def test_delete_post_photo_frees_gallery_slot_and_is_serialized(self):
+        import asyncio
+        from io import BytesIO
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'orange').save(image, 'PNG')
+        photo = ('files', ('photo.png', image.getvalue(), 'image/png'))
+        await self.account()
+        post = (await self.client.post('/posts/with-photos', data={
+            'title': 'Лимит галереи', 'text': 'Десять фото', 'category': 'route'},
+            files=[photo] * 10)).json()
+        pid = post['id']
+        endpoint = f'/posts/{pid}/photos'
+        self.assertEqual(len(post['photos']), 10)
+        self.assertEqual((await self.client.post(endpoint, files=[photo])).status_code, 422)
+        removed = await self.client.delete(f"{endpoint}/{post['photos'][0]['id']}")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(len(removed.json()['photos']), 9)
+        added = await self.client.post(endpoint, files=[photo])
+        self.assertEqual(added.status_code, 201, added.text)
+        self.assertEqual(len(added.json()['photos']), 10)
+        target = added.json()['photos'][-1]
+        results = await asyncio.gather(
+            self.client.delete(f"{endpoint}/{target['id']}"),
+            self.client.delete(f"{endpoint}/{target['id']}"),
+        )
+        self.assertEqual(sorted(r.status_code for r in results), [200, 404])
+        self.assertEqual(len((await self.client.get(f'/posts/{pid}')).json()['photos']), 9)
+
+    async def test_delete_own_comment(self):
+        owner = await self.account()
+        post = (await self.client.post('/posts', json={
+            'title': 'Удаление комментариев', 'text': 'Текст', 'category': 'route'})).json()
+        other = (await self.client.post('/posts', json={
+            'title': 'Другой пост', 'text': 'Текст', 'category': 'route'})).json()
+        url = f"/posts/{post['id']}/comments"
+        own_ids = []
+        for i in range(5):
+            response = await self.client.post(url, json={'text': f'Комментарий {i}'})
+            self.assertEqual(response.status_code, 201, response.text)
+            own_ids.append(response.json()['id'])
+        await self.account()
+        foreign_comment = (await self.client.post(url, json={'text': 'Чужой комментарий'})).json()
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 403)
+        self.client.cookies.clear()
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 401)
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 204)
+        self.assertEqual((await self.client.delete(f"{url}/{own_ids[0]}")).status_code, 404)
+        self.assertEqual((await self.client.delete(f"{url}/{foreign_comment['id']}")).status_code, 403)
+        for path, status in [(f"{url}/{2147483647}", 404), (f"{url}/0", 422), (f"{url}/abc", 422),
+                             (f"/posts/2147483647/comments/{own_ids[1]}", 404),
+                             (f"/posts/{other['id']}/comments/{own_ids[1]}", 404),
+                             (f"/posts/{other['id']}/comments/{foreign_comment['id']}", 404)]:
+            self.assertEqual((await self.client.delete(path)).status_code, status)
+        own_other = (await self.client.post(f"/posts/{other['id']}/comments", json={'text': 'Свой в другом'})).json()
+        self.assertEqual((await self.client.delete(f"{url}/{own_other['id']}")).status_code, 404)
+        self.assertEqual((await self.client.delete(
+            f"/posts/{other['id']}/comments/{own_other['id']}")).status_code, 204)
+        expected = [foreign_comment['id'], *own_ids[:0:-1]]
+        seen = []
+        cursor = None
+        for _ in range(5):
+            params = {'limit': 2}
+            if cursor is not None:
+                params['cursor'] = cursor
+            page = (await self.client.get(url, params=params)).json()
+            seen.extend(c['id'] for c in page['items'])
+            cursor = page['next_cursor']
+            if cursor is None:
+                break
+        self.assertEqual(seen, expected)
+        self.assertNotIn(own_ids[0], seen)
+
+    async def test_delete_own_bike(self):
+        import asyncio
+        from io import BytesIO
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'teal').save(image, 'PNG')
+        files = {'file': ('bike.png', image.getvalue(), 'image/png')}
+        owner = await self.account()
+        user = (await self.client.get('/users/me')).json()
+        bike = (await self.client.post('/users/me/bikes', json={
+            'brand': 'Trek', 'model': 'Marlin', 'year': 2024})).json()
+        uploaded = await self.client.put(f"/users/me/bikes/{bike['id']}/photo", files=files)
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        photo_url = uploaded.json()['photo_url']
+        photo_file = self.app.state.upload_dir / photo_url.rsplit('/', 1)[-1]
+        self.assertTrue(photo_file.exists())
+        await self.account()
+        self.assertEqual((await self.client.delete(f"/users/me/bikes/{bike['id']}")).status_code, 403)
+        self.assertTrue(photo_file.exists())
+        await self.client.post('/auth/logout')
+        self.assertEqual((await self.client.delete(f"/users/me/bikes/{bike['id']}")).status_code, 401)
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        for path, status in [('/users/me/bikes/2147483647', 404), ('/users/me/bikes/0', 422),
+                             ('/users/me/bikes/abc', 422)]:
+            self.assertEqual((await self.client.delete(path)).status_code, status)
+        deleted = await self.client.delete(f"/users/me/bikes/{bike['id']}")
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+        self.assertEqual(deleted.content, b'')
+        self.assertEqual((await self.client.delete(f"/users/me/bikes/{bike['id']}")).status_code, 404)
+        self.assertFalse(photo_file.exists())
+        self.assertEqual((await self.client.get(photo_url)).status_code, 404)
+        self.assertEqual((await self.client.get('/users/me/bikes')).json(), [])
+        self.assertEqual((await self.client.get(f"/users/{user['id']}")).json()['bikes'], [])
+        second = (await self.client.post('/users/me/bikes', json={
+            'brand': 'Giant', 'model': 'Escape', 'year': 2023})).json()
+        results = await asyncio.gather(
+            self.client.delete(f"/users/me/bikes/{second['id']}"),
+            self.client.delete(f"/users/me/bikes/{second['id']}"),
+        )
+        self.assertEqual(sorted(r.status_code for r in results), [204, 404])
+
+    async def test_update_own_comment(self):
+        self.assertEqual((await self.client.put('/posts/1/comments/1', json={'text': 'Текст'})).status_code, 401)
+        owner = await self.account()
+        post = (await self.client.post('/posts', json={
+            'title': 'Редактирование комментариев', 'text': 'Текст', 'category': 'route'})).json()
+        other = (await self.client.post('/posts', json={
+            'title': 'Другой пост', 'text': 'Текст', 'category': 'route'})).json()
+        url = f"/posts/{post['id']}/comments"
+        own = (await self.client.post(url, json={'text': 'Исходный'})).json()
+        await self.account()
+        foreign = (await self.client.post(url, json={'text': 'Чужой'})).json()
+        changed = await self.client.put(f"{url}/{foreign['id']}", json={'text': '  Чужой новый  '})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()['text'], 'Чужой новый')
+        self.assertEqual((await self.client.put(f"{url}/{own['id']}", json={'text': 'Взлом'})).status_code, 403)
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        self.assertEqual((await self.client.put(f"{url}/{foreign['id']}", json={'text': 'Взлом'})).status_code, 403)
+        for payload in [{'text': '   '}, {'text': 'x' * 3001}, {'text': 'Норм', 'author_id': 1}]:
+            self.assertEqual((await self.client.put(f"{url}/{own['id']}", json=payload)).status_code, 422)
+        for path, status in [(f"{url}/2147483647", 404), (f"{url}/0", 422), (f"{url}/abc", 422),
+                             (f"/posts/2147483647/comments/{own['id']}", 404),
+                             (f"/posts/{other['id']}/comments/{own['id']}", 404)]:
+            self.assertEqual((await self.client.put(path, json={'text': 'Новый'})).status_code, status)
+        updated = await self.client.put(f"{url}/{own['id']}", json={'text': '  Обновлённый  '})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        body = updated.json()
+        self.assertEqual(body['text'], 'Обновлённый')
+        for field in ('id', 'post_id', 'created_at'):
+            self.assertEqual(body[field], own[field])
+        self.assertEqual(body['author']['id'], own['author']['id'])
+        comments = (await self.client.get(url)).json()['items']
+        current = next(c for c in comments if c['id'] == own['id'])
+        self.assertEqual(current['text'], 'Обновлённый')
+        self.assertEqual(current['created_at'], own['created_at'])
+        self.assertEqual(next(c for c in comments if c['id'] == foreign['id'])['text'], 'Чужой новый')
+
+    async def test_delete_avatar(self):
+        from io import BytesIO
+        from PIL import Image
+        self.assertEqual((await self.client.delete('/users/me/avatar')).status_code, 401)
+        await self.account()
+        user = (await self.client.get('/users/me')).json()
+        empty = await self.client.delete('/users/me/avatar')
+        self.assertEqual(empty.status_code, 204)
+        self.assertEqual(empty.content, b'')
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'navy').save(image, 'PNG')
+        files = {'file': ('avatar.png', image.getvalue(), 'image/png')}
+        uploaded = await self.client.put('/users/me/avatar', files=files)
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        avatar_url = uploaded.json()['avatar_url']
+        avatar_file = self.app.state.upload_dir / avatar_url.rsplit('/', 1)[-1]
+        self.assertTrue(avatar_file.exists())
+        post = (await self.client.post('/posts', json={
+            'title': 'Аватар', 'text': 'Текст', 'category': 'route'})).json()
+        comment = (await self.client.post(f"/posts/{post['id']}/comments", json={'text': 'Комментарий'})).json()
+        self.assertEqual(post['author']['avatar_url'], avatar_url)
+        self.assertEqual(comment['author']['avatar_url'], avatar_url)
+        removed = await self.client.delete('/users/me/avatar')
+        self.assertEqual(removed.status_code, 204, removed.text)
+        self.assertEqual(removed.content, b'')
+        self.assertFalse(avatar_file.exists())
+        self.assertEqual((await self.client.get(avatar_url)).status_code, 404)
+        self.assertIsNone((await self.client.get('/auth/me')).json()['avatar_url'])
+        self.assertIsNone((await self.client.get('/users/me')).json()['avatar_url'])
+        self.assertIsNone((await self.client.get(f"/users/{user['id']}")).json()['avatar_url'])
+        self.assertIsNone((await self.client.get(f"/posts/{post['id']}")).json()['author']['avatar_url'])
+        self.assertIsNone((await self.client.get(
+            f"/posts/{post['id']}/comments")).json()['items'][0]['author']['avatar_url'])
+        self.assertEqual((await self.client.delete('/users/me/avatar')).status_code, 204)
+
+    async def test_update_own_bike(self):
+        from io import BytesIO
+        from PIL import Image
+        valid = {'brand': 'Trek', 'model': 'Marlin', 'year': 2024}
+        self.assertEqual((await self.client.put('/users/me/bikes/1', json=valid)).status_code, 401)
+        owner = await self.account()
+        user = (await self.client.get('/users/me')).json()
+        bike = (await self.client.post('/users/me/bikes', json=valid)).json()
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'olive').save(image, 'PNG')
+        uploaded = await self.client.put(f"/users/me/bikes/{bike['id']}/photo",
+                                         files={'file': ('bike.png', image.getvalue(), 'image/png')})
+        photo_url = uploaded.json()['photo_url']
+        updated = await self.client.put(f"/users/me/bikes/{bike['id']}", json={
+            'brand': '  Giant  ', 'model': ' Escape 2 ', 'year': 2025})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        body = updated.json()
+        self.assertEqual({k: body[k] for k in ('id', 'brand', 'model', 'year', 'photo_url')},
+                         {'id': bike['id'], 'brand': 'Giant', 'model': 'Escape 2', 'year': 2025,
+                          'photo_url': photo_url})
+        self.assertEqual((await self.client.get('/users/me/bikes')).json(), [body])
+        self.assertEqual((await self.client.get(f"/users/{user['id']}")).json()['bikes'], [body])
+        self.assertEqual((await self.client.get(photo_url)).status_code, 200)
+        for payload in [{'brand': '  ', 'model': 'Escape', 'year': 2024},
+                        {'brand': 'Giant', 'model': 'x' * 101, 'year': 2024},
+                        {'brand': 'Giant', 'model': 'Escape', 'year': 2199},
+                        {'brand': 'Giant', 'model': 'Escape', 'year': 2024, 'owner_id': 1},
+                        {'brand': 'Giant', 'model': 'Escape'}]:
+            self.assertEqual((await self.client.put(
+                f"/users/me/bikes/{bike['id']}", json=payload)).status_code, 422)
+        await self.account()
+        self.assertEqual((await self.client.put(f"/users/me/bikes/{bike['id']}", json=valid)).status_code, 403)
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        self.assertEqual((await self.client.get('/users/me/bikes')).json()[0]['brand'], 'Giant')
+        for path, status in [('/users/me/bikes/2147483647', 404),
+                             ('/users/me/bikes/0', 422), ('/users/me/bikes/abc', 422)]:
+            response = await self.client.put(path, json=valid)
+            self.assertEqual(response.status_code, status, response.text)
+
+    async def test_delete_bike_photo(self):
+        import asyncio
+        from io import BytesIO
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (8, 8), 'maroon').save(image, 'PNG')
+        files = {'file': ('bike.png', image.getvalue(), 'image/png')}
+        self.assertEqual((await self.client.delete('/users/me/bikes/1/photo')).status_code, 401)
+        owner = await self.account()
+        user = (await self.client.get('/users/me')).json()
+        bike = (await self.client.post('/users/me/bikes', json={
+            'brand': 'Trek', 'model': 'Marlin', 'year': 2024})).json()
+        no_photo = await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")
+        self.assertEqual(no_photo.status_code, 204)
+        self.assertEqual(no_photo.content, b'')
+        self.assertEqual((await self.client.get('/users/me/bikes')).json()[0]['photo_url'], None)
+        uploaded = await self.client.put(f"/users/me/bikes/{bike['id']}/photo", files=files)
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        photo_url = uploaded.json()['photo_url']
+        photo_file = self.app.state.upload_dir / photo_url.rsplit('/', 1)[-1]
+        self.assertTrue(photo_file.exists())
+        second = (await self.client.post('/users/me/bikes', json={
+            'brand': 'Giant', 'model': 'Escape', 'year': 2023})).json()
+        second_url = (await self.client.put(
+            f"/users/me/bikes/{second['id']}/photo", files=files)).json()['photo_url']
+        await self.account()
+        self.assertEqual((await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")).status_code, 403)
+        self.assertTrue(photo_file.exists())
+        await self.client.post('/auth/login', json={'email': owner['email'], 'password': owner['password']})
+        for path, status in [(f"/users/me/bikes/{bike['id']}/photo/extra", 404),
+                             ('/users/me/bikes/2147483647/photo', 404),
+                             ('/users/me/bikes/0/photo', 422), ('/users/me/bikes/abc/photo', 422)]:
+            self.assertEqual((await self.client.delete(path)).status_code, status)
+        removed = await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")
+        self.assertEqual(removed.status_code, 204, removed.text)
+        self.assertEqual(removed.content, b'')
+        self.assertFalse(photo_file.exists())
+        self.assertEqual((await self.client.get(photo_url)).status_code, 404)
+        mine = (await self.client.get('/users/me/bikes')).json()
+        self.assertEqual(next(b for b in mine if b['id'] == bike['id'])['photo_url'], None)
+        public = (await self.client.get(f"/users/{user['id']}")).json()['bikes']
+        self.assertEqual(next(b for b in public if b['id'] == bike['id'])['photo_url'], None)
+        self.assertEqual(next(b for b in public if b['id'] == second['id'])['photo_url'], second_url)
+        self.assertEqual((await self.client.get(second_url)).status_code, 200)
+        self.assertEqual((await self.client.delete(f"/users/me/bikes/{bike['id']}/photo")).status_code, 204)
+        results = await asyncio.gather(
+            self.client.delete(f"/users/me/bikes/{second['id']}/photo"),
+            self.client.delete(f"/users/me/bikes/{second['id']}/photo"),
+        )
+        self.assertEqual([r.status_code for r in results], [204, 204])
+        self.assertEqual((await self.client.get(second_url)).status_code, 404)
+
+    async def test_comment_replies_and_threads(self):
+        owner = await self.account()
+        owner_cookie = self.client.cookies.get('session_id')
+        post = (await self.client.post('/posts', json={
+            'title': 'Ветки комментариев', 'text': 'Текст', 'category': 'route'})).json()
+        other_post = (await self.client.post('/posts', json={
+            'title': 'Другой пост', 'text': 'Текст', 'category': 'route'})).json()
+        url = f"/posts/{post['id']}/comments"
+        root_a = (await self.client.post(url, json={'text': 'Корень A'})).json()
+        root_b = (await self.client.post(url, json={'text': 'Корень B'})).json()
+        reply_a1 = await self.client.post(url, json={'text': 'Ответ 1', 'parent_id': root_a['id']})
+        self.assertEqual(reply_a1.status_code, 201, reply_a1.text)
+        reply_a1 = reply_a1.json()
+        self.assertEqual(reply_a1['parent_id'], root_a['id'])
+        self.assertEqual(reply_a1['author']['username'], owner['username'])
+        self.assertEqual(reply_a1['replies'], [])
+        self.assertEqual(reply_a1['my_reactions'], [])
+        self.assertEqual(set(reply_a1['reactions']), {'like', 'dislike'})
+        self.assertFalse(reply_a1['is_pinned'])
+        reply_a2 = await self.client.post(url, json={'text': 'Ответ на ответ', 'parent_id': reply_a1['id']})
+        self.assertEqual(reply_a2.status_code, 201, reply_a2.text)
+        reply_a2 = reply_a2.json()
+        self.assertEqual(reply_a2['parent_id'], root_a['id'])
+        root_other = (await self.client.post(f"/posts/{other_post['id']}/comments",
+                                             json={'text': 'Чужой корень'})).json()
+        for payload in [{'text': 'x', 'parent_id': 2147483647},
+                        {'text': 'x', 'parent_id': 0},
+                        {'text': 'x', 'parent_id': 'abc'},
+                        {'text': 'x', 'parent_id': root_other['id']},
+                        {'text': 'x', 'parent_id': root_a['id'], 'author_id': 1}]:
+            self.assertEqual((await self.client.post(url, json=payload)).status_code, 422, payload)
+        self.assertEqual((await self.client.post('/posts/2147483647/comments',
+                                                 json={'text': 'x', 'parent_id': root_a['id']})).status_code, 404)
+        self.client.cookies.clear()
+        self.assertEqual((await self.client.post(url, json={'text': 'Гость', 'parent_id': root_a['id']})).status_code, 401)
+        other = await self.account()
+        other_cookie = self.client.cookies.get('session_id')
+        reply_b = (await self.client.post(url, json={'text': 'Ответ B', 'parent_id': root_b['id']})).json()
+        self.assertEqual(reply_b['author']['username'], other['username'])
+        self.client.cookies.clear()
+        first = (await self.client.get(url, params={'limit': 1})).json()
+        self.assertEqual([c['id'] for c in first['items']], [root_b['id']])
+        self.assertEqual([c['id'] for c in first['items'][0]['replies']], [reply_b['id']])
+        self.assertEqual(first['items'][0]['replies'][0]['parent_id'], root_b['id'])
+        self.assertNotIn('replies', first['items'][0]['replies'][0])
+        self.assertIsNone(first['pinned'])
+        self.assertEqual(first['next_cursor'], root_b['id'])
+        second = (await self.client.get(url, params={'limit': 1, 'cursor': first['next_cursor']})).json()
+        self.assertEqual([c['id'] for c in second['items']], [root_a['id']])
+        self.assertEqual([c['id'] for c in second['items'][0]['replies']], [reply_a1['id'], reply_a2['id']])
+        self.assertEqual([c['text'] for c in second['items'][0]['replies']], ['Ответ 1', 'Ответ на ответ'])
+        self.assertIsNone(second['next_cursor'])
+        self.client.cookies.set('session_id', owner_cookie)
+        updated = await self.client.put(f"{url}/{reply_a1['id']}", json={'text': '  Ответ изменён  '})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        body = updated.json()
+        self.assertEqual(body['parent_id'], root_a['id'])
+        self.assertEqual(body['text'], 'Ответ изменён')
+        self.assertEqual((await self.client.put(f"{url}/{reply_a1['id']}",
+                                                json={'text': 'x', 'parent_id': root_a['id']})).status_code, 422)
+        self.assertEqual((await self.client.delete(f"{url}/{reply_a1['id']}")).status_code, 204)
+        replies = next(c for c in (await self.client.get(url)).json()['items']
+                       if c['id'] == root_a['id'])['replies']
+        self.assertEqual([c['id'] for c in replies], [reply_a2['id']])
+        self.assertEqual(replies[0]['text'], 'Ответ на ответ')
+        self.assertEqual((await self.client.delete(f"{url}/{root_a['id']}")).status_code, 204)
+        self.assertEqual((await self.client.delete(f"{url}/{reply_a2['id']}")).status_code, 404)
+        remaining = (await self.client.get(url)).json()['items']
+        self.assertEqual([c['id'] for c in remaining], [root_b['id']])
+        self.assertEqual([c['id'] for c in remaining[0]['replies']], [reply_b['id']])
+        self.client.cookies.set('session_id', owner_cookie)
+
+    async def test_comment_reactions(self):
+        self.assertEqual((await self.client.put('/posts/1/comments/1/reactions/like')).status_code, 401)
+        self.assertEqual((await self.client.delete('/posts/1/comments/1/reactions/like')).status_code, 401)
+        owner = await self.account()
+        owner_cookie = self.client.cookies.get('session_id')
+        post = (await self.client.post('/posts', json={
+            'title': 'Реакции', 'text': 'Текст', 'category': 'route'})).json()
+        other_post = (await self.client.post('/posts', json={
+            'title': 'Другой', 'text': 'Текст', 'category': 'route'})).json()
+        url = f"/posts/{post['id']}/comments"
+        root = (await self.client.post(url, json={'text': 'Корень'})).json()
+        reply = (await self.client.post(url, json={'text': 'Ответ', 'parent_id': root['id']})).json()
+        base = f"{url}/{root['id']}/reactions"
+        liked = await self.client.put(f"{base}/like")
+        self.assertEqual(liked.status_code, 200, liked.text)
+        self.assertEqual(liked.json(), {'comment_id': root['id'],
+                                        'reactions': {'like': 1, 'dislike': 0},
+                                        'my_reactions': ['like']})
+        again = await self.client.put(f"{base}/like")
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.json(), liked.json())
+        switched = await self.client.put(f"{base}/dislike")
+        self.assertEqual(switched.status_code, 200, switched.text)
+        self.assertEqual(switched.json(), {'comment_id': root['id'],
+                                           'reactions': {'like': 0, 'dislike': 1},
+                                           'my_reactions': ['dislike']})
+        back = await self.client.put(f"{base}/like")
+        self.assertEqual(back.status_code, 200, back.text)
+        self.assertEqual(back.json(), {'comment_id': root['id'],
+                                       'reactions': {'like': 1, 'dislike': 0},
+                                       'my_reactions': ['like']})
+        reply_reaction = (await self.client.put(f"{url}/{reply['id']}/reactions/dislike")).json()
+        self.assertEqual(reply_reaction['reactions'], {'like': 0, 'dislike': 1})
+        self.assertEqual(reply_reaction['my_reactions'], ['dislike'])
+        for reaction, status in [('heart', 422), ('fire', 422), ('laugh', 422), ('clap', 422)]:
+            self.assertEqual((await self.client.put(f"{base}/{reaction}")).status_code, status, reaction)
+            self.assertEqual((await self.client.delete(f"{base}/{reaction}")).status_code, status, reaction)
+        self.assertEqual((await self.client.put(base)).status_code, 404)
+        self.assertEqual((await self.client.put(f"{url}/0/reactions/like")).status_code, 422)
+        self.assertEqual((await self.client.put(f"{url}/abc/reactions/like")).status_code, 422)
+        self.assertEqual((await self.client.put(f"{url}/2147483647/reactions/like")).status_code, 404)
+        self.assertEqual((await self.client.put(f"/posts/{other_post['id']}/comments/{root['id']}/reactions/like")).status_code, 404)
+        self.assertEqual((await self.client.put('/posts/2147483647/comments/1/reactions/like')).status_code, 404)
+        await self.account()
+        other_cookie = self.client.cookies.get('session_id')
+        page = (await self.client.get(url)).json()
+        mine_root = next(c for c in page['items'] if c['id'] == root['id'])
+        self.assertEqual(mine_root['reactions'], {'like': 1, 'dislike': 0})
+        self.assertEqual(mine_root['my_reactions'], [])
+        self.assertEqual(mine_root['replies'][0]['reactions'], {'like': 0, 'dislike': 1})
+        self.assertEqual(mine_root['replies'][0]['my_reactions'], [])
+        other_like = (await self.client.put(f"{base}/like")).json()
+        self.assertEqual(other_like['reactions'], {'like': 2, 'dislike': 0})
+        self.assertEqual(other_like['my_reactions'], ['like'])
+        other_dislike = (await self.client.put(f"{base}/dislike")).json()
+        self.assertEqual(other_dislike['reactions'], {'like': 1, 'dislike': 1})
+        self.assertEqual(other_dislike['my_reactions'], ['dislike'])
+        other_back = (await self.client.put(f"{base}/like")).json()
+        self.assertEqual(other_back['reactions'], {'like': 2, 'dislike': 0})
+        self.assertEqual(other_back['my_reactions'], ['like'])
+        not_mine = (await self.client.delete(f"{base}/dislike")).json()
+        self.assertEqual(not_mine['reactions'], {'like': 2, 'dislike': 0})
+        self.assertEqual(not_mine['my_reactions'], ['like'])
+        removed = await self.client.delete(f"{base}/like")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json(), {'comment_id': root['id'],
+                                          'reactions': {'like': 1, 'dislike': 0},
+                                          'my_reactions': []})
+        self.assertEqual((await self.client.delete(f"{base}/like")).json(), removed.json())
+        self.client.cookies.clear()
+        guest_root = next(c for c in (await self.client.get(url)).json()['items']
+                          if c['id'] == root['id'])
+        self.assertEqual(guest_root['reactions'], {'like': 1, 'dislike': 0})
+        self.assertEqual(guest_root['my_reactions'], [])
+        self.assertEqual(guest_root['replies'][0]['reactions'], {'like': 0, 'dislike': 1})
+        self.client.cookies.set('session_id', owner_cookie)
+        updated = await self.client.put(f"{url}/{root['id']}", json={'text': 'Обновлённый корень'})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        body = updated.json()
+        self.assertEqual(body['reactions'], {'like': 1, 'dislike': 0})
+        self.assertEqual(body['my_reactions'], ['like'])
+        self.assertEqual(body['replies'][0]['id'], reply['id'])
+        self.assertEqual(body['replies'][0]['reactions'], {'like': 0, 'dislike': 1})
+        self.assertEqual((await self.client.delete(f"{base}/like")).json(), {
+            'comment_id': root['id'], 'reactions': {'like': 0, 'dislike': 0}, 'my_reactions': []})
+        temp = (await self.client.post(url, json={'text': 'Удаляемый'})).json()
+        self.assertEqual((await self.client.put(f"{url}/{temp['id']}/reactions/dislike")).status_code, 200)
+        self.assertEqual((await self.client.delete(f"{url}/{temp['id']}")).status_code, 204)
+        self.assertEqual((await self.client.put(f"{url}/{temp['id']}/reactions/dislike")).status_code, 404)
+        self.client.cookies.set('session_id', other_cookie)
+
+    async def test_comment_reaction_database_constraints(self):
+        from sqlalchemy import func, select
+        from sqlalchemy.exc import IntegrityError
+        from config import Config
+        from community.models import CommentReaction
+        from shared import new_session_maker
+        await self.account()
+        owner_id = (await self.client.get('/auth/me')).json()['id']
+        post = (await self.client.post('/posts', json={
+            'title': 'Ограничения реакций', 'text': 'Текст', 'category': 'route'})).json()
+        comment = (await self.client.post(f"/posts/{post['id']}/comments",
+                                          json={'text': 'Комментарий'})).json()
+        await self.account()
+        other_id = (await self.client.get('/auth/me')).json()['id']
+        maker = new_session_maker(Config().postgres)
+        async with maker() as session:
+            session.add(CommentReaction(comment_id=comment['id'], user_id=owner_id, reaction='like'))
+            await session.commit()
+            for reaction in ['like', 'dislike']:
+                async with maker() as other_session:
+                    other_session.add(CommentReaction(comment_id=comment['id'], user_id=owner_id,
+                                                      reaction=reaction))
+                    with self.assertRaises(IntegrityError):
+                        await other_session.commit()
+            for reaction in ['heart', 'fire', 'laugh', 'clap']:
+                async with maker() as other_session:
+                    other_session.add(CommentReaction(comment_id=comment['id'], user_id=other_id,
+                                                      reaction=reaction))
+                    with self.assertRaises(IntegrityError):
+                        await other_session.commit()
+            count = await session.scalar(select(func.count()).select_from(CommentReaction).where(
+                CommentReaction.comment_id == comment['id']))
+            self.assertEqual(count, 1)
+
+    async def test_pin_comment_by_post_author(self):
+        self.assertEqual((await self.client.put('/posts/1/comments/1/pin')).status_code, 401)
+        self.assertEqual((await self.client.delete('/posts/1/comments/1/pin')).status_code, 401)
+        owner = await self.account()
+        owner_cookie = self.client.cookies.get('session_id')
+        post = (await self.client.post('/posts', json={
+            'title': 'Закрепление', 'text': 'Текст', 'category': 'route'})).json()
+        second_post = (await self.client.post('/posts', json={
+            'title': 'Второй пост', 'text': 'Текст', 'category': 'route'})).json()
+        url = f"/posts/{post['id']}/comments"
+        own_comment = (await self.client.post(url, json={'text': 'Комментарий автора поста'})).json()
+        await self.account()
+        other_cookie = self.client.cookies.get('session_id')
+        other_comment = (await self.client.post(url, json={'text': 'Комментарий гостя'})).json()
+        other_comment2 = (await self.client.post(url, json={'text': 'Второй комментарий гостя'})).json()
+        other_reply = (await self.client.post(url, json={
+            'text': 'Ответ гостя', 'parent_id': other_comment['id']})).json()
+        pin_other = f"{url}/{other_comment['id']}/pin"
+        self.assertEqual((await self.client.put(pin_other)).status_code, 403)
+        self.assertEqual((await self.client.delete(pin_other)).status_code, 403)
+        self.client.cookies.set('session_id', owner_cookie)
+        self.assertEqual((await self.client.put(f"{url}/{other_comment['id']}/pin")).status_code, 200)
+        # Repeat to make sure an idempotent pin still works from the owner session.
+        pinned = (await self.client.put(pin_other)).json()
+        self.assertTrue(pinned['is_pinned'])
+        self.assertEqual(pinned['author']['username'], other_comment['author']['username'])
+        self.assertEqual([r['id'] for r in pinned['replies']], [other_reply['id']])
+        self.assertEqual(set(pinned['reactions']), {'like', 'dislike'})
+        page = (await self.client.get(url)).json()
+        self.assertEqual(page['pinned']['id'], other_comment['id'])
+        self.assertEqual(page['pinned']['text'], 'Комментарий гостя')
+        self.assertEqual([r['id'] for r in page['pinned']['replies']], [other_reply['id']])
+        self.assertNotIn(other_comment['id'], [c['id'] for c in page['items']])
+        self.assertEqual({c['id'] for c in page['items']}, {own_comment['id'], other_comment2['id']})
+        self.assertEqual((await self.client.put(f"{url}/{own_comment['id']}/pin")).status_code, 200)
+        page = (await self.client.get(url)).json()
+        self.assertEqual(page['pinned']['id'], own_comment['id'])
+        self.assertTrue(page['pinned']['is_pinned'])
+        self.assertEqual({c['id'] for c in page['items']}, {other_comment['id'], other_comment2['id']})
+        old = next(c for c in page['items'] if c['id'] == other_comment['id'])
+        self.assertFalse(old['is_pinned'])
+        self.assertEqual([r['id'] for r in old['replies']], [other_reply['id']])
+        self.assertEqual((await self.client.put(f"{url}/{own_comment['id']}/pin")).json()['id'], own_comment['id'])
+        self.assertEqual((await self.client.put(f"{url}/{other_reply['id']}/pin")).status_code, 422)
+        self.assertEqual((await self.client.delete(f"{url}/{other_reply['id']}/pin")).status_code, 422)
+        for path, status in [(f"/posts/2147483647/comments/{own_comment['id']}/pin", 404),
+                             (f"/posts/{second_post['id']}/comments/{own_comment['id']}/pin", 404),
+                             (f"{url}/2147483647/pin", 404), (f"{url}/0/pin", 422), (f"{url}/abc/pin", 422)]:
+            self.assertEqual((await self.client.put(path)).status_code, status, path)
+        unpinned = await self.client.delete(f"{url}/{own_comment['id']}/pin")
+        self.assertEqual(unpinned.status_code, 200, unpinned.text)
+        self.assertFalse(unpinned.json()['is_pinned'])
+        page = (await self.client.get(url)).json()
+        self.assertIsNone(page['pinned'])
+        self.assertEqual({c['id'] for c in page['items']},
+                         {own_comment['id'], other_comment['id'], other_comment2['id']})
+        self.assertEqual((await self.client.delete(f"{url}/{own_comment['id']}/pin")).status_code, 200)
+        self.assertEqual((await self.client.delete(f"{url}/{other_comment['id']}/pin")).status_code, 200)
+        self.assertEqual((await self.client.put(pin_other)).status_code, 200)
+        self.client.cookies.set('session_id', other_cookie)
+        self.assertEqual((await self.client.delete(pin_other)).status_code, 403)
+        self.assertEqual((await self.client.delete(f"{url}/{other_comment['id']}")).status_code, 204)
+        self.client.cookies.set('session_id', owner_cookie)
+        page = (await self.client.get(url)).json()
+        self.assertIsNone(page['pinned'])
+        self.assertNotIn(other_comment['id'], [c['id'] for c in page['items']])
+        self.assertEqual({c['id'] for c in page['items']}, {own_comment['id'], other_comment2['id']})
+        self.assertEqual((await self.client.put(f"{url}/{own_comment['id']}/pin")).status_code, 200)
+        self.assertEqual((await self.client.delete(f"{url}/{own_comment['id']}")).status_code, 204)
+        page = (await self.client.get(url)).json()
+        self.assertIsNone(page['pinned'])
+        self.assertEqual([c['id'] for c in page['items']], [other_comment2['id']])

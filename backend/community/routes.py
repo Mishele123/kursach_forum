@@ -17,6 +17,7 @@ from community.schemas import Category, AuthorResponse, FeedResponse, PostCreate
 from pydantic import BaseModel, ConfigDict
 
 PostId = Annotated[int, Path(ge=1, le=2147483647)]
+PhotoId = Annotated[int, Path(ge=1, le=2147483647)]
 
 router = APIRouter(prefix='/posts', tags=['Posts'], route_class=DishkaRoute)
 
@@ -182,6 +183,19 @@ async def upload_photos(post_id: PostId, request: Request, db: FromDishka[AsyncS
     filenames = await save_batch(files, directory)
     db.add_all([PostPhoto(post_id=post.id, filename=name) for name in filenames])
     return await finish_photos(post, user, db, directory, filenames)
+
+
+@router.delete('/{post_id}/photos/{photo_id}')
+async def delete_photo(post_id: PostId, photo_id: PhotoId, request: Request,
+                       db: FromDishka[AsyncSession], sessions: FromDishka[RedisCache]) -> PostResponse:
+    post, user = await owned_post(post_id, request, db, sessions)
+    photo = await db.scalar(select(PostPhoto).where(PostPhoto.id == photo_id,
+                                                  PostPhoto.post_id == post.id))
+    if photo is None:
+        raise HTTPException(404, 'Фотография не найдена')
+    filename = photo.filename
+    await db.delete(photo)
+    return await finish_photos(post, user, db, request.app.state.upload_dir, [], filename)
 
 
 class PostUpdate(BaseModel):

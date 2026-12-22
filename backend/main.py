@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from community.moderation import router as moderation_router
 from community.likes import router as likes_router
 from community.comments import router as comments_router
+from community.comment_reactions import router as comment_reactions_router
 from community.bikes import router as bikes_router
 from community.people import router as people_router
 from community.profile import router as profile_router
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(posts_router)
     app.include_router(comments_router)
+    app.include_router(comment_reactions_router)
     app.include_router(likes_router)
     app.include_router(moderation_router)
     app.include_router(profile_router)

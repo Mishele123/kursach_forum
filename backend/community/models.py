@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, CheckConstraint, Index, Numeric, false, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, CheckConstraint, Index, Numeric, UniqueConstraint, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 from shared import Base
 
@@ -61,7 +61,8 @@ class PostLike(Base):
 class CommentReaction(Base):
     __tablename__ = 'comment_reactions'
     __table_args__ = (
-        CheckConstraint("reaction IN ('like', 'heart', 'fire', 'laugh')", name='ck_comment_reactions_type'),
+        CheckConstraint("reaction IN ('like', 'dislike')", name='ck_comment_reactions_type'),
+        UniqueConstraint('comment_id', 'user_id', name='uq_comment_reactions_comment_user'),
     )
     comment_id: Mapped[int] = mapped_column(ForeignKey('comments.id', ondelete='CASCADE'), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True, index=True)

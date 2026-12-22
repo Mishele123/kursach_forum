@@ -1079,7 +1079,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply_a1['author']['username'], owner['username'])
         self.assertEqual(reply_a1['replies'], [])
         self.assertEqual(reply_a1['my_reactions'], [])
-        self.assertEqual(set(reply_a1['reactions']), {'like', 'heart', 'fire', 'laugh'})
+        self.assertEqual(set(reply_a1['reactions']), {'like', 'dislike'})
         self.assertFalse(reply_a1['is_pinned'])
         reply_a2 = await self.client.post(url, json={'text': 'Ответ на ответ', 'parent_id': reply_a1['id']})
         self.assertEqual(reply_a2.status_code, 201, reply_a2.text)
@@ -1150,21 +1150,28 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         liked = await self.client.put(f"{base}/like")
         self.assertEqual(liked.status_code, 200, liked.text)
         self.assertEqual(liked.json(), {'comment_id': root['id'],
-                                        'reactions': {'like': 1, 'heart': 0, 'fire': 0, 'laugh': 0},
+                                        'reactions': {'like': 1, 'dislike': 0},
                                         'my_reactions': ['like']})
         again = await self.client.put(f"{base}/like")
         self.assertEqual(again.status_code, 200)
-        self.assertEqual(again.json()['reactions'], {'like': 1, 'heart': 0, 'fire': 0, 'laugh': 0})
-        self.assertEqual((await self.client.put(f"{base}/heart")).status_code, 200)
-        multi = (await self.client.put(f"{base}/fire")).json()
-        self.assertEqual(multi['reactions'], {'like': 1, 'heart': 1, 'fire': 1, 'laugh': 0})
-        self.assertEqual(multi['my_reactions'], ['like', 'heart', 'fire'])
-        reply_reaction = (await self.client.put(f"{url}/{reply['id']}/reactions/laugh")).json()
-        self.assertEqual(reply_reaction['reactions'], {'like': 0, 'heart': 0, 'fire': 0, 'laugh': 1})
-        self.assertEqual(reply_reaction['my_reactions'], ['laugh'])
-        for suffix, status in [('clap', 422), ('', 404)]:
-            path = f"{base}/{suffix}" if suffix else f"{base}"
-            self.assertEqual((await self.client.put(path)).status_code, status, path)
+        self.assertEqual(again.json(), liked.json())
+        switched = await self.client.put(f"{base}/dislike")
+        self.assertEqual(switched.status_code, 200, switched.text)
+        self.assertEqual(switched.json(), {'comment_id': root['id'],
+                                           'reactions': {'like': 0, 'dislike': 1},
+                                           'my_reactions': ['dislike']})
+        back = await self.client.put(f"{base}/like")
+        self.assertEqual(back.status_code, 200, back.text)
+        self.assertEqual(back.json(), {'comment_id': root['id'],
+                                       'reactions': {'like': 1, 'dislike': 0},
+                                       'my_reactions': ['like']})
+        reply_reaction = (await self.client.put(f"{url}/{reply['id']}/reactions/dislike")).json()
+        self.assertEqual(reply_reaction['reactions'], {'like': 0, 'dislike': 1})
+        self.assertEqual(reply_reaction['my_reactions'], ['dislike'])
+        for reaction, status in [('heart', 422), ('fire', 422), ('laugh', 422), ('clap', 422)]:
+            self.assertEqual((await self.client.put(f"{base}/{reaction}")).status_code, status, reaction)
+            self.assertEqual((await self.client.delete(f"{base}/{reaction}")).status_code, status, reaction)
+        self.assertEqual((await self.client.put(base)).status_code, 404)
         self.assertEqual((await self.client.put(f"{url}/0/reactions/like")).status_code, 422)
         self.assertEqual((await self.client.put(f"{url}/abc/reactions/like")).status_code, 422)
         self.assertEqual((await self.client.put(f"{url}/2147483647/reactions/like")).status_code, 404)
@@ -1174,43 +1181,83 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         other_cookie = self.client.cookies.get('session_id')
         page = (await self.client.get(url)).json()
         mine_root = next(c for c in page['items'] if c['id'] == root['id'])
-        self.assertEqual(mine_root['reactions'], {'like': 1, 'heart': 1, 'fire': 1, 'laugh': 0})
+        self.assertEqual(mine_root['reactions'], {'like': 1, 'dislike': 0})
         self.assertEqual(mine_root['my_reactions'], [])
-        self.assertEqual(mine_root['replies'][0]['reactions'],
-                         {'like': 0, 'heart': 0, 'fire': 0, 'laugh': 1})
+        self.assertEqual(mine_root['replies'][0]['reactions'], {'like': 0, 'dislike': 1})
         self.assertEqual(mine_root['replies'][0]['my_reactions'], [])
         other_like = (await self.client.put(f"{base}/like")).json()
-        self.assertEqual(other_like['reactions']['like'], 2)
+        self.assertEqual(other_like['reactions'], {'like': 2, 'dislike': 0})
         self.assertEqual(other_like['my_reactions'], ['like'])
-        not_mine = (await self.client.delete(f"{base}/heart")).json()
-        self.assertEqual(not_mine['reactions'], {'like': 2, 'heart': 1, 'fire': 1, 'laugh': 0})
+        other_dislike = (await self.client.put(f"{base}/dislike")).json()
+        self.assertEqual(other_dislike['reactions'], {'like': 1, 'dislike': 1})
+        self.assertEqual(other_dislike['my_reactions'], ['dislike'])
+        other_back = (await self.client.put(f"{base}/like")).json()
+        self.assertEqual(other_back['reactions'], {'like': 2, 'dislike': 0})
+        self.assertEqual(other_back['my_reactions'], ['like'])
+        not_mine = (await self.client.delete(f"{base}/dislike")).json()
+        self.assertEqual(not_mine['reactions'], {'like': 2, 'dislike': 0})
         self.assertEqual(not_mine['my_reactions'], ['like'])
         removed = await self.client.delete(f"{base}/like")
         self.assertEqual(removed.status_code, 200, removed.text)
         self.assertEqual(removed.json(), {'comment_id': root['id'],
-                                          'reactions': {'like': 1, 'heart': 1, 'fire': 1, 'laugh': 0},
+                                          'reactions': {'like': 1, 'dislike': 0},
                                           'my_reactions': []})
         self.assertEqual((await self.client.delete(f"{base}/like")).json(), removed.json())
         self.client.cookies.clear()
         guest_root = next(c for c in (await self.client.get(url)).json()['items']
                           if c['id'] == root['id'])
-        self.assertEqual(guest_root['reactions'], {'like': 1, 'heart': 1, 'fire': 1, 'laugh': 0})
+        self.assertEqual(guest_root['reactions'], {'like': 1, 'dislike': 0})
         self.assertEqual(guest_root['my_reactions'], [])
-        self.assertEqual(guest_root['replies'][0]['reactions']['laugh'], 1)
+        self.assertEqual(guest_root['replies'][0]['reactions'], {'like': 0, 'dislike': 1})
         self.client.cookies.set('session_id', owner_cookie)
         updated = await self.client.put(f"{url}/{root['id']}", json={'text': 'Обновлённый корень'})
         self.assertEqual(updated.status_code, 200, updated.text)
         body = updated.json()
-        self.assertEqual(body['reactions'], {'like': 1, 'heart': 1, 'fire': 1, 'laugh': 0})
-        self.assertEqual(body['my_reactions'], ['like', 'heart', 'fire'])
+        self.assertEqual(body['reactions'], {'like': 1, 'dislike': 0})
+        self.assertEqual(body['my_reactions'], ['like'])
         self.assertEqual(body['replies'][0]['id'], reply['id'])
-        self.assertEqual(body['replies'][0]['reactions']['laugh'], 1)
-        self.assertEqual((await self.client.delete(f"{base}/fire")).json()['my_reactions'], ['like', 'heart'])
+        self.assertEqual(body['replies'][0]['reactions'], {'like': 0, 'dislike': 1})
+        self.assertEqual((await self.client.delete(f"{base}/like")).json(), {
+            'comment_id': root['id'], 'reactions': {'like': 0, 'dislike': 0}, 'my_reactions': []})
         temp = (await self.client.post(url, json={'text': 'Удаляемый'})).json()
-        self.assertEqual((await self.client.put(f"{url}/{temp['id']}/reactions/heart")).status_code, 200)
+        self.assertEqual((await self.client.put(f"{url}/{temp['id']}/reactions/dislike")).status_code, 200)
         self.assertEqual((await self.client.delete(f"{url}/{temp['id']}")).status_code, 204)
-        self.assertEqual((await self.client.put(f"{url}/{temp['id']}/reactions/heart")).status_code, 404)
+        self.assertEqual((await self.client.put(f"{url}/{temp['id']}/reactions/dislike")).status_code, 404)
         self.client.cookies.set('session_id', other_cookie)
+
+    async def test_comment_reaction_database_constraints(self):
+        from sqlalchemy import func, select
+        from sqlalchemy.exc import IntegrityError
+        from config import Config
+        from community.models import CommentReaction
+        from shared import new_session_maker
+        await self.account()
+        owner_id = (await self.client.get('/auth/me')).json()['id']
+        post = (await self.client.post('/posts', json={
+            'title': 'Ограничения реакций', 'text': 'Текст', 'category': 'route'})).json()
+        comment = (await self.client.post(f"/posts/{post['id']}/comments",
+                                          json={'text': 'Комментарий'})).json()
+        await self.account()
+        other_id = (await self.client.get('/auth/me')).json()['id']
+        maker = new_session_maker(Config().postgres)
+        async with maker() as session:
+            session.add(CommentReaction(comment_id=comment['id'], user_id=owner_id, reaction='like'))
+            await session.commit()
+            for reaction in ['like', 'dislike']:
+                async with maker() as other_session:
+                    other_session.add(CommentReaction(comment_id=comment['id'], user_id=owner_id,
+                                                      reaction=reaction))
+                    with self.assertRaises(IntegrityError):
+                        await other_session.commit()
+            for reaction in ['heart', 'fire', 'laugh', 'clap']:
+                async with maker() as other_session:
+                    other_session.add(CommentReaction(comment_id=comment['id'], user_id=other_id,
+                                                      reaction=reaction))
+                    with self.assertRaises(IntegrityError):
+                        await other_session.commit()
+            count = await session.scalar(select(func.count()).select_from(CommentReaction).where(
+                CommentReaction.comment_id == comment['id']))
+            self.assertEqual(count, 1)
 
     async def test_pin_comment_by_post_author(self):
         self.assertEqual((await self.client.put('/posts/1/comments/1/pin')).status_code, 401)
@@ -1239,7 +1286,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(pinned['is_pinned'])
         self.assertEqual(pinned['author']['username'], other_comment['author']['username'])
         self.assertEqual([r['id'] for r in pinned['replies']], [other_reply['id']])
-        self.assertEqual(set(pinned['reactions']), {'like', 'heart', 'fire', 'laugh'})
+        self.assertEqual(set(pinned['reactions']), {'like', 'dislike'})
         page = (await self.client.get(url)).json()
         self.assertEqual(page['pinned']['id'], other_comment['id'])
         self.assertEqual(page['pinned']['text'], 'Комментарий гостя')

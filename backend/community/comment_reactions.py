@@ -1,4 +1,4 @@
-"""Reactions to comments: fixed emoji set, idempotent toggles and batch summaries."""
+"""Reactions to comments: like/dislike, one per user, idempotent toggles and batch summaries."""
 from typing import Annotated, Literal
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -14,8 +14,8 @@ from auth.repositories import RedisCache
 from community.models import Comment, CommentReaction, Post
 from community.routes import PostId
 
-Reaction = Literal['like', 'heart', 'fire', 'laugh']
-REACTIONS: tuple[Reaction, ...] = ('like', 'heart', 'fire', 'laugh')
+Reaction = Literal['like', 'dislike']
+REACTIONS: tuple[Reaction, ...] = ('like', 'dislike')
 REACTION_ORDER = {reaction: index for index, reaction in enumerate(REACTIONS)}
 CommentId = Annotated[int, Path(ge=1, le=2147483647)]
 
@@ -83,6 +83,12 @@ async def set_comment_reaction(post_id: PostId, comment_id: CommentId, reaction:
                                sessions: FromDishka[RedisCache]) -> CommentReactionResponse:
     user = await current_user(request, db, sessions)
     await locked_comment(db, post_id, comment_id)
+    # A user has at most one reaction per comment: the opposite reaction is replaced.
+    await db.execute(delete(CommentReaction).where(
+        CommentReaction.comment_id == comment_id,
+        CommentReaction.user_id == user.id,
+        CommentReaction.reaction != reaction,
+    ))
     await db.execute(insert(CommentReaction)
                      .values(comment_id=comment_id, user_id=user.id, reaction=reaction)
                      .on_conflict_do_nothing(index_elements=['comment_id', 'user_id', 'reaction']))
